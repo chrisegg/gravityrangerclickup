@@ -1,0 +1,662 @@
+<?php
+/**
+ * ClickUp API Class
+ *
+ * Handles all API interactions with the ClickUp API
+ *
+ * @package gr-clickup
+ * @since 1.0.0
+ */
+
+defined( 'ABSPATH' ) || die( 'Access denied.' );
+
+/**
+ * GR_ClickUp_API class.
+ *
+ * @since 1.0.0
+ */
+class GR_ClickUp_API {
+
+	/**
+	 * Add-on instance (for logging and settings key).
+	 *
+	 * @var GFFeedAddOn|null
+	 */
+	private $addon;
+
+	/**
+	 * Base URL for the ClickUp API.
+	 *
+	 * @var string
+	 */
+	private $api_base_url = 'https://api.clickup.com/api/';
+
+	/**
+	 * API token instance variable.
+	 *
+	 * @var string|null
+	 */
+	private $api_token = null;
+
+	/**
+	 * Constructor.
+	 *
+	 * @since 1.0.0
+	 * @param GFFeedAddOn $addon Add-on instance.
+	 */
+	public function __construct( $addon ) {
+		$this->addon = $addon;
+	}
+
+	/**
+	 * Gravity Forms add-on settings option name.
+	 *
+	 * @return string
+	 */
+	private function get_addon_settings_option_name() {
+		$slug = defined( 'GR_CLICKUP_SLUG' ) ? GR_CLICKUP_SLUG : 'gr-clickup';
+		return 'gravityformsaddon_' . $slug . '_settings';
+	}
+
+	/**
+	 * Set the API token.
+	 *
+	 * @since 1.0.0
+	 * @param string $token API token.
+	 * @return void
+	 */
+	public function set_api_token( $token ) {
+		$this->api_token = $token;
+	}
+
+	/**
+	 * Get the stored API token.
+	 *
+	 * @since 1.0.0
+	 * @return string
+	 */
+	public function get_api_token() {
+		if ( $this->api_token !== null ) {
+			return $this->api_token;
+		}
+
+		$token = get_option( 'gr_clickup_api_token' );
+
+		if ( empty( $token ) ) {
+			$plugin_settings = get_option( $this->get_addon_settings_option_name() );
+			$token           = isset( $plugin_settings['api_token'] ) ? $plugin_settings['api_token'] : '';
+
+			if ( ! empty( $token ) ) {
+				update_option( 'gr_clickup_api_token', $token, false );
+			}
+		}
+
+		$this->log_debug( __METHOD__ . '(): API token ' . ( empty( $token ) ? 'not found' : 'found' ) );
+		$this->api_token = $token;
+
+		return $token;
+	}
+
+	/**
+	 * Make an authenticated request to the ClickUp API.
+	 *
+	 * @since 1.0.0
+	 * @param string $endpoint    The API endpoint to call.
+	 * @param array  $args        Additional wp_remote_request arguments.
+	 * @param string $api_version API version to use.
+	 * @return array|WP_Error The response or WP_Error on failure.
+	 */
+	public function request( $endpoint, $args = array(), $api_version = 'v2' ) {
+		$token = $this->get_api_token();
+
+		if ( empty( $token ) ) {
+			$this->log_error( __METHOD__ . '(): No API token configured' );
+			return new WP_Error( 'no_token', 'No API token configured' );
+		}
+
+		$endpoint = preg_replace( '/[^a-zA-Z0-9\/_\-\?=&]/', '', $endpoint );
+
+		$default_args = array(
+			'headers' => array(
+				'Authorization' => $token,
+				'Content-Type'  => 'application/json',
+			),
+			'method'  => 'GET',
+			'timeout' => 30,
+		);
+
+		$args = wp_parse_args( $args, $default_args );
+
+		$url = $this->api_base_url . $api_version . '/' . ltrim( $endpoint, '/' );
+
+		$this->log_debug( __METHOD__ . "(): Making request to {$url}" );
+
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			if ( ! empty( $args['body'] ) ) {
+				$body_data = json_decode( $args['body'], true );
+				if ( isset( $body_data['password'] ) ) {
+					$body_data['password'] = '***';
+				}
+				$this->log_debug( __METHOD__ . '(): Request body: ' . wp_json_encode( $body_data ) );
+			}
+		}
+
+		$response = wp_remote_request( $url, $args );
+
+		if ( is_wp_error( $response ) ) {
+			$this->log_error( __METHOD__ . '(): Request failed - ' . $response->get_error_message() );
+			return $response;
+		}
+
+		$response_code = wp_remote_retrieve_response_code( $response );
+		$response_body = wp_remote_retrieve_body( $response );
+		$data          = json_decode( $response_body, true );
+
+		$this->log_debug( __METHOD__ . "(): Response code: {$response_code}" );
+
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			$this->log_debug( __METHOD__ . '(): Response body: ' . $this->sanitize_log_data( $response_body ) );
+		}
+
+		if ( 401 === $response_code ) {
+			delete_option( 'gr_clickup_api_token' );
+			$this->log_error( __METHOD__ . '(): API token is invalid' );
+			return new WP_Error( 'invalid_token', 'API token is invalid' );
+		}
+
+		if ( $response_code < 200 || $response_code >= 300 ) {
+			$error = isset( $data['err'] ) ? $data['err'] : 'Unknown error';
+			$this->log_error( __METHOD__ . "(): Request failed with code {$response_code} - {$error}" );
+			return new WP_Error( 'api_error', $error );
+		}
+
+		return $data;
+	}
+
+	/**
+	 * Get workspaces from cache or API.
+	 *
+	 * @since 1.0.0
+	 * @return array Array of workspace choices.
+	 */
+	public function get_workspaces() {
+		$token = $this->get_api_token();
+
+		if ( empty( $token ) ) {
+			$this->log_debug( __METHOD__ . '(): No API token configured' );
+			return array();
+		}
+
+		$cached = get_transient( 'gr_clickup_workspaces_' . md5( $token ) );
+		if ( false !== $cached ) {
+			$this->log_debug( __METHOD__ . '(): Using cached workspaces' );
+			$teams = $cached;
+		} else {
+			$this->log_debug( __METHOD__ . '(): Fetching workspaces from API' );
+			$response = $this->request( 'team' );
+
+			if ( is_wp_error( $response ) ) {
+				$this->log_error( __METHOD__ . '(): API request failed - ' . $response->get_error_message() );
+				return array();
+			}
+
+			if ( ! isset( $response['teams'] ) || ! is_array( $response['teams'] ) ) {
+				$this->log_error( __METHOD__ . '(): Invalid response format - teams array not found' );
+				return array();
+			}
+
+			$teams = $response['teams'];
+			set_transient( 'gr_clickup_workspaces_' . md5( $token ), $teams, DAY_IN_SECONDS );
+		}
+
+		$choices = array(
+			array(
+				'label' => esc_html__( 'Select a Workspace', 'gr-clickup' ),
+				'value' => '',
+			),
+		);
+
+		foreach ( $teams as $team ) {
+			if ( ! isset( $team['name'] ) || ! isset( $team['id'] ) ) {
+				continue;
+			}
+
+			$choices[] = array(
+				'label' => esc_html( $team['name'] ),
+				'value' => esc_attr( (string) $team['id'] ),
+			);
+		}
+
+		return $choices;
+	}
+
+	/**
+	 * Get spaces for a workspace.
+	 *
+	 * @since 1.0.0
+	 * @param string $workspace_id Workspace ID.
+	 * @return array Array of space choices.
+	 */
+	public function get_spaces( $workspace_id ) {
+		if ( empty( $workspace_id ) ) {
+			return array();
+		}
+
+		$workspace_id = sanitize_text_field( $workspace_id );
+
+		$response = $this->request( "team/{$workspace_id}/space" );
+
+		if ( is_wp_error( $response ) ) {
+			$this->log_error( __METHOD__ . '(): Failed to fetch spaces - ' . $response->get_error_message() );
+			return array();
+		}
+
+		if ( ! isset( $response['spaces'] ) || ! is_array( $response['spaces'] ) ) {
+			$this->log_error( __METHOD__ . '(): Invalid response format - spaces array not found' );
+			return array();
+		}
+
+		$spaces = array();
+		foreach ( $response['spaces'] as $space ) {
+			if ( isset( $space['id'] ) && isset( $space['name'] ) ) {
+				$spaces[] = array(
+					'label' => esc_html( $space['name'] ),
+					'value' => esc_attr( $space['id'] ),
+				);
+			}
+		}
+
+		return $spaces;
+	}
+
+	/**
+	 * Get lists from a space (root lists + folder lists).
+	 *
+	 * @since 1.0.0
+	 * @param string $space_id Space ID.
+	 * @return array Array of list rows with value, label, statuses.
+	 */
+	public function get_lists_from_space( $space_id ) {
+		if ( empty( $space_id ) ) {
+			return array();
+		}
+
+		$space_id = sanitize_text_field( $space_id );
+
+		$response = $this->request( "space/{$space_id}/list?archived=false" );
+
+		if ( is_wp_error( $response ) ) {
+			$this->log_error( __METHOD__ . '(): Failed to fetch lists - ' . $response->get_error_message() );
+			return array();
+		}
+
+		$lists = array();
+
+		if ( isset( $response['lists'] ) && is_array( $response['lists'] ) ) {
+			foreach ( $response['lists'] as $list ) {
+				$lists[] = array(
+					'value'    => esc_attr( $list['id'] ),
+					'label'    => esc_html( $list['name'] ),
+					'statuses' => isset( $list['statuses'] ) ? $list['statuses'] : array(),
+				);
+			}
+		}
+
+		$folders_response = $this->request( "space/{$space_id}/folder" );
+		if ( ! is_wp_error( $folders_response ) && isset( $folders_response['folders'] ) ) {
+			foreach ( $folders_response['folders'] as $folder ) {
+				if ( isset( $folder['lists'] ) && is_array( $folder['lists'] ) ) {
+					foreach ( $folder['lists'] as $list ) {
+						$lists[] = array(
+							'value'    => esc_attr( $list['id'] ),
+							'label'    => esc_html( $folder['name'] . ' → ' . $list['name'] ),
+							'statuses' => isset( $list['statuses'] ) ? $list['statuses'] : array(),
+						);
+					}
+				}
+			}
+		}
+
+		return $lists;
+	}
+
+	/**
+	 * Folder choices for a workspace (all spaces), for AJAX folder endpoint.
+	 *
+	 * @param string $workspace_id Workspace ID.
+	 * @param bool   $use_cache    Whether to use transient cache.
+	 * @return array List of choice arrays with label/value.
+	 */
+	public function get_folder_choices_for_workspace( $workspace_id, $use_cache = true ) {
+		$this->log_debug( __METHOD__ . "(): Starting folder fetch for workspace: {$workspace_id}" );
+
+		if ( empty( $workspace_id ) ) {
+			$this->log_error( __METHOD__ . '(): No workspace ID provided' );
+			return array();
+		}
+
+		$token = $this->get_api_token();
+		if ( empty( $token ) ) {
+			$this->log_error( __METHOD__ . '(): No API token configured' );
+			return array();
+		}
+
+		$cache_key = 'gr_clickup_folders_' . md5( $token ) . '_' . $workspace_id;
+
+		if ( $use_cache ) {
+			$cached = get_transient( $cache_key );
+			if ( false !== $cached && is_array( $cached ) ) {
+				return $cached;
+			}
+		}
+
+		$spaces_response = $this->request( "team/{$workspace_id}/space" );
+
+		if ( is_wp_error( $spaces_response ) ) {
+			$this->log_error( __METHOD__ . '(): Spaces API request failed - ' . $spaces_response->get_error_message() );
+			return array();
+		}
+
+		if ( ! isset( $spaces_response['spaces'] ) || ! is_array( $spaces_response['spaces'] ) ) {
+			$this->log_error( __METHOD__ . '(): Invalid spaces response format' );
+			return array();
+		}
+
+		$folders = array();
+
+		foreach ( $spaces_response['spaces'] as $space ) {
+			$folders_response = $this->request( "space/{$space['id']}/folder" );
+
+			if ( is_wp_error( $folders_response ) ) {
+				$this->log_error( __METHOD__ . "(): Folders API request failed for space {$space['id']}" );
+				continue;
+			}
+
+			if ( isset( $folders_response['folders'] ) && is_array( $folders_response['folders'] ) ) {
+				foreach ( $folders_response['folders'] as $folder ) {
+					$folders[] = array(
+						'id'   => $folder['id'],
+						'name' => sprintf( '%s - %s', $space['name'], $folder['name'] ),
+					);
+				}
+			}
+		}
+
+		$choices = array(
+			array(
+				'label' => esc_html__( 'Select a Folder', 'gr-clickup' ),
+				'value' => '',
+			),
+		);
+
+		foreach ( $folders as $folder ) {
+			$choices[] = array(
+				'label' => $folder['name'],
+				'value' => $folder['id'],
+			);
+		}
+
+		set_transient( $cache_key, $choices, HOUR_IN_SECONDS );
+
+		return $choices;
+	}
+
+	/**
+	 * Get statuses for a list.
+	 *
+	 * @since 1.0.0
+	 * @param string $list_id List ID.
+	 * @return array Array of status choices.
+	 */
+	public function get_list_statuses( $list_id ) {
+		if ( empty( $list_id ) ) {
+			return array(
+				array(
+					'label' => esc_html__( 'Select a Status', 'gr-clickup' ),
+					'value' => '',
+				),
+			);
+		}
+
+		$list_id = sanitize_text_field( $list_id );
+
+		$response = $this->request( "list/{$list_id}" );
+		if ( is_wp_error( $response ) ) {
+			$this->log_error( __METHOD__ . '(): Failed to fetch list statuses - ' . $response->get_error_message() );
+			return array(
+				array(
+					'label' => esc_html__( 'Error loading statuses', 'gr-clickup' ),
+					'value' => '',
+				),
+			);
+		}
+
+		$choices = array(
+			array(
+				'label' => esc_html__( 'Select a Status', 'gr-clickup' ),
+				'value' => '',
+			),
+		);
+
+		if ( isset( $response['statuses'] ) && is_array( $response['statuses'] ) ) {
+			foreach ( $response['statuses'] as $status ) {
+				$choices[] = array(
+					'label' => esc_html( ucfirst( $status['status'] ) ),
+					'value' => esc_attr( $status['status'] ),
+				);
+			}
+		}
+
+		return $choices;
+	}
+
+	/**
+	 * Validate API token by making a test request.
+	 *
+	 * @since 1.0.0
+	 * @param string $token API token to validate.
+	 * @return bool True if valid, false otherwise.
+	 */
+	public function validate_token( $token ) {
+		if ( empty( $token ) ) {
+			return false;
+		}
+
+		$original_token  = $this->api_token;
+		$this->api_token = $token;
+
+		try {
+			$response = $this->request( 'team' );
+
+			$this->api_token = $original_token;
+
+			if ( is_wp_error( $response ) ) {
+				$this->log_error( __METHOD__ . '(): Failed to validate token - ' . $response->get_error_message() );
+				return false;
+			}
+
+			if ( ! isset( $response['teams'] ) ) {
+				$this->log_error( __METHOD__ . '(): Invalid token response - teams not found' );
+				return false;
+			}
+
+			set_transient( 'gr_clickup_workspaces_' . md5( $token ), $response['teams'], DAY_IN_SECONDS );
+			update_option( 'gr_clickup_api_token', $token, false );
+
+			return true;
+		} catch ( Exception $e ) {
+			$this->log_error( __METHOD__ . '(): Exception during token validation - ' . $e->getMessage() );
+			$this->api_token = $original_token;
+			return false;
+		}
+	}
+
+	/**
+	 * Create a task in ClickUp.
+	 *
+	 * @since 1.0.0
+	 * @param array  $task_data Task data.
+	 * @param string $list_id   List ID.
+	 * @return array|WP_Error Response or error.
+	 */
+	public function create_task( $task_data, $list_id ) {
+		if ( empty( $list_id ) ) {
+			return new WP_Error( 'missing_list_id', 'List ID is required' );
+		}
+
+		$list_id = sanitize_text_field( $list_id );
+
+		$sanitized_data = array(
+			'name'        => isset( $task_data['name'] ) ? sanitize_text_field( $task_data['name'] ) : '',
+			'description' => isset( $task_data['description'] ) ? sanitize_textarea_field( $task_data['description'] ) : '',
+			'status'      => isset( $task_data['status'] ) ? sanitize_text_field( $task_data['status'] ) : '',
+			'assignees'   => isset( $task_data['assignees'] ) && is_array( $task_data['assignees'] )
+				? array_map( 'sanitize_text_field', $task_data['assignees'] )
+				: array(),
+		);
+
+		if ( isset( $task_data['due_date'] ) && $task_data['due_date'] ) {
+			$sanitized_data['due_date'] = absint( $task_data['due_date'] );
+		}
+
+		$this->log_debug( __METHOD__ . "(): Creating task in list {$list_id}" );
+
+		return $this->request(
+			"list/{$list_id}/task",
+			array(
+				'method' => 'POST',
+				'body'   => wp_json_encode( $sanitized_data ),
+			)
+		);
+	}
+
+	/**
+	 * Create a document in ClickUp.
+	 *
+	 * @since 1.0.0
+	 * @param array  $doc_data     Document data.
+	 * @param string $workspace_id Workspace ID.
+	 * @param string $space_id     Space ID.
+	 * @return array|WP_Error Response or error.
+	 */
+	public function create_document( $doc_data, $workspace_id, $space_id ) {
+		if ( empty( $workspace_id ) || empty( $space_id ) ) {
+			return new WP_Error( 'missing_parameters', 'Workspace ID and Space ID are required' );
+		}
+
+		$workspace_id = sanitize_text_field( $workspace_id );
+		$space_id     = sanitize_text_field( $space_id );
+
+		$sanitized_data = array(
+			'name'        => isset( $doc_data['name'] ) ? sanitize_text_field( $doc_data['name'] ) : '',
+			'create_page' => false,
+			'parent'      => array(
+				'type' => 4,
+				'id'   => (string) $space_id,
+			),
+		);
+
+		$this->log_debug( __METHOD__ . "(): Creating document in workspace {$workspace_id}, space {$space_id}" );
+
+		return $this->request(
+			"workspaces/{$workspace_id}/docs",
+			array(
+				'method'  => 'POST',
+				'body'    => wp_json_encode( $sanitized_data ),
+				'headers' => array(
+					'Authorization' => $this->get_api_token(),
+					'Content-Type'  => 'application/json',
+					'Accept'        => 'application/json',
+				),
+			),
+			'v3'
+		);
+	}
+
+	/**
+	 * Create a page with content in a document.
+	 *
+	 * @since 1.0.0
+	 * @param array  $page_data    Page data.
+	 * @param string $workspace_id Workspace ID.
+	 * @param string $doc_id       Document ID.
+	 * @return array|WP_Error Response or error.
+	 */
+	public function create_document_page( $page_data, $workspace_id, $doc_id ) {
+		if ( empty( $workspace_id ) || empty( $doc_id ) ) {
+			return new WP_Error( 'missing_parameters', 'Workspace ID and Document ID are required' );
+		}
+
+		$workspace_id = sanitize_text_field( $workspace_id );
+		$doc_id       = sanitize_text_field( $doc_id );
+
+		$sanitized_data = array(
+			'name'    => isset( $page_data['name'] ) ? sanitize_text_field( $page_data['name'] ) : '',
+			'content' => isset( $page_data['content'] ) ? sanitize_textarea_field( $page_data['content'] ) : '',
+		);
+
+		$this->log_debug( __METHOD__ . "(): Creating page in document {$doc_id}" );
+
+		return $this->request(
+			"workspaces/{$workspace_id}/docs/{$doc_id}/pages",
+			array(
+				'method'  => 'POST',
+				'body'    => wp_json_encode( $sanitized_data ),
+				'headers' => array(
+					'Authorization' => $this->get_api_token(),
+					'Content-Type'  => 'application/json',
+					'Accept'        => 'application/json',
+				),
+			),
+			'v3'
+		);
+	}
+
+	/**
+	 * Log a debug message.
+	 *
+	 * @param string $message Message to log.
+	 * @return void
+	 */
+	private function log_debug( $message ) {
+		if ( $this->addon && method_exists( $this->addon, 'log_debug' ) ) {
+			$this->addon->log_debug( $message );
+		}
+	}
+
+	/**
+	 * Log an error message.
+	 *
+	 * @param string $message Message to log.
+	 * @return void
+	 */
+	private function log_error( $message ) {
+		if ( $this->addon && method_exists( $this->addon, 'log_error' ) ) {
+			$this->addon->log_error( $message );
+		}
+	}
+
+	/**
+	 * Sanitize data for logging.
+	 *
+	 * @param string $data Raw data.
+	 * @return string
+	 */
+	private function sanitize_log_data( $data ) {
+		$sanitized = $data;
+		$json_data = json_decode( $data, true );
+		if ( $json_data ) {
+			if ( isset( $json_data['token'] ) ) {
+				$json_data['token'] = '***';
+			}
+			if ( isset( $json_data['api_key'] ) ) {
+				$json_data['api_key'] = '***';
+			}
+			if ( isset( $json_data['Authorization'] ) ) {
+				$json_data['Authorization'] = '***';
+			}
+			$sanitized = wp_json_encode( $json_data );
+		}
+		return $sanitized;
+	}
+}

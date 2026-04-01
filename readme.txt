@@ -1,11 +1,11 @@
 === ClickUp Add-On - Gravity Forms ===
-Contributors: Chris Egglesto
+Contributors: Chris Eggleston
 Donate link: https://gravityranger.com/donate
 Tags: gravity forms, clickup, integration, tasks, documents
 Requires at least: 5.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-1
+Stable tag: 1.0.0-beta-2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,7 +34,7 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 
 == Installation ==
 
-1. Upload the `gf-clickup` folder to the `/wp-content/plugins/` directory
+1. Upload the plugin folder to the `/wp-content/plugins/` directory (any folder name is fine; the add-on registers as `gr-clickup`)
 2. Activate the plugin through the 'Plugins' menu in WordPress
 3. Go to Forms > Settings > ClickUp
 4. Enter your ClickUp API Token
@@ -71,6 +71,14 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 
 == Changelog ==
 
+= 1.0.0-beta-2 =
+* Rebranded add-on identifiers to Gravity Ranger `gr-clickup` (classes/constants use GR prefix)
+* One-time migration from legacy `gf-clickup` slug: feeds, settings, and API token option are moved automatically
+* Feed processing returns entry/WP_Error and records feed errors on ClickUp API failures
+* Scripts/styles registered via Gravity Forms add-on `scripts()` / `styles()`; async feed processing enabled
+* Dedicated capabilities `gravityforms_gr_clickup` / `gravityforms_gr_clickup_uninstall`; uninstall cleans plugin options/transients
+* Feed list columns aligned with saved feed meta; workspace API/cache logic consolidated in `GR_ClickUp_API`
+
 = 1.0.0-beta-1 =
 * Initial release
 * Basic task creation functionality
@@ -79,6 +87,9 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 * Conditional logic support
 
 == Upgrade Notice ==
+
+= 1.0.0-beta-2 =
+If you used beta-1, upgrade runs a one-time migration from `gf-clickup` to `gr-clickup`. Re-save ClickUp settings if anything looks missing.
 
 = 1.0.0-beta-1 =
 All New...ClickUp Add-On Beta. Integrate Gravity Forms with ClickUp

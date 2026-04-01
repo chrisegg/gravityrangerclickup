@@ -91,11 +91,21 @@ For support, please create an issue in the GitHub repository or contact us throu
 
 ## Changelog
 
+### 1.0.0-beta-2
+
+- Rebranded to Gravity Ranger `gr-clickup` (PHP/API prefix `GR` / `gr_clickup`, text domain `gr-clickup`)
+- Automatic one-time migration from legacy `gf-clickup` installs (feeds, addon settings, API token option)
+- Feed processing aligned with Gravity Forms: returns `$entry` or `WP_Error`, uses `add_feed_error()` on failures
+- Assets enqueued via add-on `scripts()` / `styles()`; background/async feed processing enabled
+- Capabilities `gravityforms_gr_clickup` and `gravityforms_gr_clickup_uninstall`; uninstall removes plugin-specific data
+- Feed list columns match saved meta; ClickUp HTTP/caching consolidated in `GR_ClickUp_API`
+
 ### 1.0.0-Beta-1
+
 - Initial release
 - Basic task creation functionality
 - Basic doc/page creation functionality
-- Field mapping support
+- Merge tags for task/document content
 - Conditional logic support
 
 ## License
