@@ -227,10 +227,10 @@ class GRClickUp extends GFFeedAddOn {
 	 *
 	 * @return void
 	 */
-	public function enqueue_scripts( $hook = '' ) {
+	public function enqueue_scripts( $form = '', $is_ajax = false ) {
 		$parent = get_parent_class( $this );
 		if ( $parent && is_callable( array( $parent, 'enqueue_scripts' ) ) ) {
-			parent::enqueue_scripts( $hook );
+			parent::enqueue_scripts( $form, $is_ajax );
 		}
 		if ( wp_script_is( 'gr-clickup-admin', 'enqueued' ) ) {
 			wp_localize_script(
