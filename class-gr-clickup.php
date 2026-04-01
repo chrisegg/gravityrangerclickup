@@ -88,6 +88,11 @@ class GRClickUp extends GFFeedAddOn {
 	private $api;
 
 	/**
+	 * @var GR_License_Updater|null
+	 */
+	private $license_updater;
+
+	/**
 	 * @var GRClickUp|null
 	 */
 	private static $_instance = null;
@@ -100,6 +105,7 @@ class GRClickUp extends GFFeedAddOn {
 		parent::__construct();
 		$this->includes();
 		$this->api = new GR_ClickUp_API( $this );
+		$this->init_license_updater();
 	}
 
 	/**
@@ -111,6 +117,51 @@ class GRClickUp extends GFFeedAddOn {
 		if ( ! class_exists( 'GR_ClickUp_API' ) ) {
 			require_once GR_CLICKUP_PATH . 'includes/class-gr-clickup-api.php';
 		}
+		if ( ! class_exists( 'GR_License_Updater' ) ) {
+			require_once GR_CLICKUP_PATH . 'includes/class-gr-license-updater.php';
+		}
+	}
+
+	/**
+	 * Wire commercial update + license activation against GRR vendor REST.
+	 *
+	 * @return void
+	 */
+	private function init_license_updater() {
+		$this->license_updater = new GR_License_Updater(
+			GR_CLICKUP_LICENSE_API_BASE,
+			(string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ),
+			plugin_basename( GR_CLICKUP_MAIN_FILE ),
+			GR_CLICKUP_VERSION,
+			array( $this, 'get_license_settings_snapshot' )
+		);
+		$this->license_updater->hooks();
+		add_action( 'update_option_gravityformsaddon_gr-clickup_settings', array( $this, 'maybe_remote_activate_license' ), 10, 3 );
+	}
+
+	/**
+	 * Snapshot of add-on settings for the license client (includes license_key).
+	 *
+	 * @return array<string,mixed>
+	 */
+	public function get_license_settings_snapshot() {
+		return $this->get_plugin_settings();
+	}
+
+	/**
+	 * After GF saves plugin settings, register this site on the license server.
+	 *
+	 * @param mixed  $old_value Previous option value.
+	 * @param mixed  $value     New value.
+	 * @param string $option    Option name.
+	 * @return void
+	 */
+	public function maybe_remote_activate_license( $old_value, $value, $option ) {
+		unset( $old_value, $option );
+		if ( ! is_array( $value ) || empty( $value['license_key'] ) || ! $this->license_updater ) {
+			return;
+		}
+		$this->license_updater->activate_remote();
 	}
 
 	/**
@@ -340,7 +391,39 @@ class GRClickUp extends GFFeedAddOn {
 					),
 				),
 			),
+			array(
+				'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
+				'description' => $this->get_license_section_description(),
+				'fields'      => array(
+					array(
+						'name'        => 'license_key',
+						'label'       => esc_html__( 'License key', 'gr-clickup' ),
+						'type'        => 'text',
+						'class'       => 'large',
+						'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
+					),
+					array(
+						'type'  => 'save',
+						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
+					),
+				),
+			),
 		);
+	}
+
+	/**
+	 * @return string
+	 */
+	private function get_license_section_description() {
+		$base = GR_CLICKUP_LICENSE_API_BASE;
+		if ( $base ) {
+			return '<p>' . esc_html__( 'Updates are delivered from your vendor site when your license is active.', 'gr-clickup' ) . '</p>'
+				. '<p>' . esc_html__( 'On the vendor server, register this product with slug', 'gr-clickup' ) . ' <code>' . esc_html( (string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ) ) . '</code> '
+				. esc_html__( 'and release asset filename', 'gr-clickup' ) . ' <code>gravityforms-clickup.zip</code> '
+				. esc_html__( '(built by GitHub Actions when you publish a release).', 'gr-clickup' ) . '</p>';
+		}
+		return '<p>' . esc_html__( 'Define GR_CLICKUP_LICENSE_API_BASE in wp-config.php (vendor REST base URL, e.g. https://example.com/wp-json/grr/v1) to enable updates.', 'gr-clickup' ) . '</p>'
+			. '<p>' . esc_html__( 'Releases must attach gravityforms-clickup.zip via .github/workflows/release-plugin.yml so the vendor webhook can ingest updates.', 'gr-clickup' ) . '</p>';
 	}
 
 	/**
@@ -393,9 +476,13 @@ class GRClickUp extends GFFeedAddOn {
 	 * @return void
 	 */
 	public function uninstall( $force = false ) {
+		if ( $this->license_updater && $this->license_updater->is_configured() ) {
+			$this->license_updater->deactivate_remote();
+		}
 		parent::uninstall( $force );
 		delete_option( 'gr_clickup_api_token' );
 		delete_option( 'gr_clickup_slug_migration_done' );
+		delete_site_transient( 'gr_clickup_update_check' );
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query(

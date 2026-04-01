@@ -1,0 +1,40 @@
+# Build a WordPress-installable zip (gravityforms-clickup/ root) and attach it to the published release.
+# Vendor GRR product row must use this exact asset filename: gravityforms-clickup.zip
+# (GitHub also attaches "Source code" zips — those are not installable; the webhook ignores them when this file is configured.)
+
+name: Release plugin zip
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  attach-zip:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+
+      - name: Build installable zip
+        run: |
+          mkdir -p build
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='build' \
+            --exclude='deploy.php' \
+            --exclude='deploy-config.php' \
+            --exclude='deploy.log' \
+            ./ build/gravityforms-clickup/
+          (cd build && zip -rq ../gravityforms-clickup.zip gravityforms-clickup)
+          unzip -l gravityforms-clickup.zip | head -20
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: gravityforms-clickup.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

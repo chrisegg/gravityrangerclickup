@@ -9,6 +9,7 @@
  * License: GPL-2.0+
  * Text Domain: gr-clickup
  * Domain Path: /languages
+ * Update URI: https://www.gravityranger.com/plugins/clickup-gravity-forms/
  *
  * ------------------------------------------------------------------------
  * Copyright 2025 Chris Eggleston
@@ -35,6 +36,13 @@ define( 'GR_CLICKUP_MIN_GF_VERSION', '2.5' );
 define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
 define( 'GR_CLICKUP_SLUG', 'gr-clickup' );
+
+if ( ! defined( 'GR_CLICKUP_LICENSE_API_BASE' ) ) {
+	define( 'GR_CLICKUP_LICENSE_API_BASE', '' );
+}
+if ( ! defined( 'GR_CLICKUP_PRODUCT_SLUG' ) ) {
+	define( 'GR_CLICKUP_PRODUCT_SLUG', 'gr-clickup' );
+}
 
 /**
  * On activation, drop cached ClickUp data so the next load is fresh.
