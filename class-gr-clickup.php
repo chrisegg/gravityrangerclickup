@@ -232,6 +232,24 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
+	 * Whether personal API token fields may appear in plugin settings.
+	 *
+	 * @since 1.0.0-beta-3
+	 * @return bool
+	 */
+	private function is_api_token_auth_allowed() {
+		/**
+		 * Allow personal (pk_) API token fields in Forms → Settings → ClickUp.
+		 *
+		 * Default false (OAuth only in the UI).
+		 *
+		 * @since 1.0.0-beta-3
+		 * @param bool $allow Whether to show the personal token setting and help text.
+		 */
+		return (bool) apply_filters( 'gr_clickup_allow_api_token_auth', false );
+	}
+
+	/**
 	 * Register scripts (Gravity Forms add-on framework).
 	 *
 	 * @return array
@@ -307,6 +325,11 @@ class GRClickUp extends GFFeedAddOn {
 		add_filter( 'gform_addon_navigation', array( $this, 'maybe_create_menu' ) );
 		add_filter( 'gform_settings_header_buttons', array( $this, 'settings_header_buttons' ), 10, 2 );
 
+		add_action( 'admin_init', array( $this, 'maybe_dismiss_legacy_notice' ), 1 );
+		add_action( 'admin_init', array( $this, 'maybe_handle_clickup_oauth' ), 5 );
+		add_action( 'admin_notices', array( $this, 'clickup_admin_notices' ) );
+		add_filter( 'pre_update_option_gravityformsaddon_gr-clickup_settings', array( $this, 'pre_update_plugin_settings' ), 10, 3 );
+
 		add_action( 'wp_ajax_gr_clickup_get_spaces', array( $this, 'ajax_get_spaces' ) );
 		add_action( 'wp_ajax_gr_clickup_get_folders', array( $this, 'ajax_get_folders' ) );
 		add_action( 'wp_ajax_gr_clickup_get_lists', array( $this, 'ajax_get_lists' ) );
@@ -322,6 +345,7 @@ class GRClickUp extends GFFeedAddOn {
 	public function clear_clickup_caches() {
 		global $wpdb;
 
+		$this->api->clear_credential_cache();
 		$token = $this->api->get_api_token();
 		if ( $token ) {
 			delete_transient( 'gr_clickup_workspaces_' . md5( $token ) );
@@ -359,26 +383,348 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
+	 * Admin URL for this add-on’s plugin settings tab (OAuth redirect URI).
+	 *
+	 * @return string
+	 */
+	private function get_clickup_settings_admin_url() {
+		return admin_url( 'admin.php?page=gf_settings&subview=' . rawurlencode( $this->_slug ) );
+	}
+
+	/**
+	 * HTML for OAuth connect / disconnect actions.
+	 *
+	 * @param bool $oauth_connected Whether an OAuth access token is stored.
+	 * @return string
+	 */
+	private function get_oauth_actions_html( $oauth_connected ) {
+		$settings  = $this->get_plugin_settings();
+		$client_id = isset( $settings['oauth_client_id'] ) ? trim( (string) $settings['oauth_client_id'] ) : '';
+		$secret    = isset( $settings['oauth_client_secret'] ) ? trim( (string) $settings['oauth_client_secret'] ) : '';
+
+		$html = '';
+
+		if ( $oauth_connected ) {
+			$html .= '<p><strong>' . esc_html__( 'Status: Connected via OAuth', 'gr-clickup' ) . '</strong></p>';
+			$disconnect_url = wp_nonce_url(
+				add_query_arg( 'gr_clickup_disconnect', '1', $this->get_clickup_settings_admin_url() ),
+				'gr_clickup_disconnect',
+				'_gr_clickup_nonce'
+			);
+			$html .= '<p><a href="' . esc_url( $disconnect_url ) . '" class="button">' . esc_html__( 'Disconnect ClickUp', 'gr-clickup' ) . '</a></p>';
+			return $html;
+		}
+
+		$html .= '<p><strong>' . esc_html__( 'Status: Not connected', 'gr-clickup' ) . '</strong></p>';
+
+		if ( $client_id === '' || $secret === '' ) {
+			$html .= '<p>' . esc_html__( 'Enter your OAuth Client ID and Client Secret below, save settings, then click “Connect to ClickUp”.', 'gr-clickup' ) . '</p>';
+			return $html;
+		}
+
+		$authorize_url = $this->get_oauth_authorize_url( $client_id );
+		$html         .= '<p><a href="' . esc_url( $authorize_url ) . '" class="button button-primary">' . esc_html__( 'Connect to ClickUp', 'gr-clickup' ) . '</a></p>';
+
+		return $html;
+	}
+
+	/**
+	 * Build ClickUp OAuth authorization URL.
+	 *
+	 * @param string $client_id OAuth client ID.
+	 * @return string
+	 */
+	private function get_oauth_authorize_url( $client_id ) {
+		$redirect_uri = $this->get_clickup_settings_admin_url();
+		return add_query_arg(
+			array(
+				'client_id'     => $client_id,
+				'redirect_uri'  => $redirect_uri,
+				'state'         => wp_create_nonce( 'gr_clickup_oauth' ),
+			),
+			'https://app.clickup.com/api'
+		);
+	}
+
+	/**
+	 * Preserve gated fields when saving plugin settings (legacy token + unchanged client secret).
+	 *
+	 * @param array  $value     New settings.
+	 * @param array  $old_value Previous settings.
+	 * @param string $option    Option name.
+	 * @return array
+	 */
+	public function pre_update_plugin_settings( $value, $old_value, $option = '' ) {
+		unset( $option );
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+
+		$old_value = is_array( $old_value ) ? $old_value : array();
+
+		if ( ! $this->is_api_token_auth_allowed() ) {
+			if ( ( ! isset( $value['api_token'] ) || $value['api_token'] === '' ) && ! empty( $old_value['api_token'] ) ) {
+				$value['api_token'] = $old_value['api_token'];
+			}
+		}
+
+		if ( ( ! isset( $value['oauth_client_secret'] ) || $value['oauth_client_secret'] === '' ) && ! empty( $old_value['oauth_client_secret'] ) ) {
+			$value['oauth_client_secret'] = $old_value['oauth_client_secret'];
+		}
+
+		return $value;
+	}
+
+	/**
+	 * Handle OAuth callback, disconnect, and legacy notice dismiss.
+	 *
+	 * @return void
+	 */
+	public function maybe_dismiss_legacy_notice() {
+		if ( ! is_admin() || ! isset( $_GET['gr_clickup_dismiss_legacy'], $_GET['_wpnonce'] ) ) {
+			return;
+		}
+
+		if ( ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ), 'gr_clickup_dismiss_legacy' ) ) {
+			return;
+		}
+
+		if ( ! $this->current_user_can_clickup_admin() ) {
+			return;
+		}
+
+		update_user_meta( get_current_user_id(), 'gr_clickup_dismiss_legacy_token_notice', '1' );
+		wp_safe_redirect( $this->get_clickup_settings_admin_url() );
+		exit;
+	}
+
+	/**
+	 * OAuth redirect callback and disconnect.
+	 *
+	 * @return void
+	 */
+	public function maybe_handle_clickup_oauth() {
+		if ( ! is_admin() || ! is_user_logged_in() ) {
+			return;
+		}
+
+		$page    = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
+		$subview = isset( $_GET['subview'] ) ? sanitize_text_field( wp_unslash( $_GET['subview'] ) ) : '';
+
+		if ( 'gf_settings' !== $page || $subview !== $this->_slug ) {
+			return;
+		}
+
+		if ( ! $this->current_user_can_clickup_admin() ) {
+			return;
+		}
+
+		if ( isset( $_GET['gr_clickup_disconnect'] ) ) {
+			if ( ! isset( $_GET['_gr_clickup_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_gr_clickup_nonce'] ) ), 'gr_clickup_disconnect' ) ) {
+				return;
+			}
+			$this->clear_clickup_caches();
+			delete_option( GR_ClickUp_API::get_oauth_access_token_option_name() );
+			$this->api->clear_credential_cache();
+			wp_safe_redirect(
+				add_query_arg(
+					array( 'gr_clickup_oauth' => 'disconnected' ),
+					$this->get_clickup_settings_admin_url()
+				)
+			);
+			exit;
+		}
+
+		if ( ! isset( $_GET['code'] ) ) {
+			return;
+		}
+
+		$code = sanitize_text_field( wp_unslash( $_GET['code'] ) );
+		if ( $code === '' ) {
+			return;
+		}
+
+		$state = isset( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
+		if ( ! wp_verify_nonce( $state, 'gr_clickup_oauth' ) ) {
+			wp_safe_redirect(
+				add_query_arg(
+					array( 'gr_clickup_oauth' => 'invalid_state' ),
+					$this->get_clickup_settings_admin_url()
+				)
+			);
+			exit;
+		}
+
+		$settings = $this->get_plugin_settings();
+		$cid      = isset( $settings['oauth_client_id'] ) ? trim( (string) $settings['oauth_client_id'] ) : '';
+		$csecret  = isset( $settings['oauth_client_secret'] ) ? trim( (string) $settings['oauth_client_secret'] ) : '';
+
+		if ( $cid === '' || $csecret === '' ) {
+			wp_safe_redirect(
+				add_query_arg(
+					array( 'gr_clickup_oauth' => 'missing_credentials' ),
+					$this->get_clickup_settings_admin_url()
+				)
+			);
+			exit;
+		}
+
+		$token_response = GR_ClickUp_API::exchange_oauth_code( $cid, $csecret, $code );
+
+		if ( is_wp_error( $token_response ) ) {
+			$this->log_error( __METHOD__ . '(): ' . $token_response->get_error_message() );
+			wp_safe_redirect(
+				add_query_arg(
+					array( 'gr_clickup_oauth' => 'exchange_failed' ),
+					$this->get_clickup_settings_admin_url()
+				)
+			);
+			exit;
+		}
+
+		$this->clear_clickup_caches();
+		delete_option( 'gr_clickup_api_token' );
+		update_option( GR_ClickUp_API::get_oauth_access_token_option_name(), $token_response['access_token'], false );
+
+		$opt_name = 'gravityformsaddon_' . $this->_slug . '_settings';
+		$merged   = $this->get_plugin_settings();
+		if ( is_array( $merged ) ) {
+			unset( $merged['api_token'] );
+			update_option( $opt_name, $merged );
+		}
+
+		$this->api->clear_credential_cache();
+		$this->clear_clickup_caches();
+
+		wp_safe_redirect(
+			add_query_arg(
+				array( 'gr_clickup_oauth' => 'connected' ),
+				$this->get_clickup_settings_admin_url()
+			)
+		);
+		exit;
+	}
+
+	/**
+	 * Admin notices for OAuth flow and legacy personal token.
+	 *
+	 * @return void
+	 */
+	public function clickup_admin_notices() {
+		if ( ! $this->current_user_can_clickup_admin() ) {
+			return;
+		}
+
+		$page    = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
+		$subview = isset( $_GET['subview'] ) ? sanitize_text_field( wp_unslash( $_GET['subview'] ) ) : '';
+
+		if ( 'gf_settings' !== $page || $subview !== $this->_slug ) {
+			return;
+		}
+
+		if ( isset( $_GET['gr_clickup_oauth'] ) ) {
+			$flag = sanitize_text_field( wp_unslash( $_GET['gr_clickup_oauth'] ) );
+			if ( 'connected' === $flag ) {
+				echo '<div class="notice notice-success is-dismissible"><p>' . esc_html__( 'ClickUp account connected successfully.', 'gr-clickup' ) . '</p></div>';
+			} elseif ( 'disconnected' === $flag ) {
+				echo '<div class="notice notice-info is-dismissible"><p>' . esc_html__( 'ClickUp OAuth connection removed.', 'gr-clickup' ) . '</p></div>';
+			} elseif ( 'exchange_failed' === $flag ) {
+				echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'Could not complete ClickUp authorization. Try again or check your Client ID and Secret.', 'gr-clickup' ) . '</p></div>';
+			} elseif ( 'invalid_state' === $flag ) {
+				echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'OAuth security check failed. Please try connecting again.', 'gr-clickup' ) . '</p></div>';
+			} elseif ( 'missing_credentials' === $flag ) {
+				echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( 'Save your OAuth Client ID and Client Secret before authorizing.', 'gr-clickup' ) . '</p></div>';
+			}
+		}
+
+		if ( $this->is_api_token_auth_allowed() ) {
+			return;
+		}
+
+		$oauth    = get_option( GR_ClickUp_API::get_oauth_access_token_option_name(), '' );
+		$personal = get_option( 'gr_clickup_api_token', '' );
+		$oauth    = is_string( $oauth ) ? $oauth : '';
+		$personal = is_string( $personal ) ? $personal : '';
+		if ( $oauth !== '' || $personal === '' ) {
+			return;
+		}
+
+		if ( get_user_meta( get_current_user_id(), 'gr_clickup_dismiss_legacy_token_notice', true ) ) {
+			return;
+		}
+
+		$dismiss_url = wp_nonce_url(
+			add_query_arg( 'gr_clickup_dismiss_legacy', '1', $this->get_clickup_settings_admin_url() ),
+			'gr_clickup_dismiss_legacy',
+			'_wpnonce'
+		);
+
+		echo '<div class="notice notice-warning is-dismissible"><p>';
+		echo esc_html__( 'This site is using a stored ClickUp personal API token from an earlier setup. Consider connecting with OAuth for easier, more secure access.', 'gr-clickup' );
+		echo ' ';
+		echo '<a href="' . esc_url( $dismiss_url ) . '">' . esc_html__( 'Dismiss', 'gr-clickup' ) . '</a>';
+		echo '</p></div>';
+	}
+
+	/**
 	 * @return array
 	 */
 	public function plugin_settings_fields() {
-		return array(
+		$oauth_connected = (string) get_option( GR_ClickUp_API::get_oauth_access_token_option_name(), '' ) !== '';
+
+		$redirect_display = esc_html( $this->get_clickup_settings_admin_url() );
+
+		$clickup_fields = array(
 			array(
-				'title'       => esc_html__( 'ClickUp API Settings', 'gr-clickup' ),
-				'description' => sprintf(
-					'<p>%s</p>',
-					esc_html__( 'Connect your Gravity Forms to ClickUp by entering your API token below.', 'gr-clickup' )
+				'title'       => esc_html__( 'ClickUp connection', 'gr-clickup' ),
+				'description' => '<p>' . esc_html__( 'Create an OAuth app in ClickUp (Settings → Apps), add the redirect URL below, then save your Client ID and Secret here and connect.', 'gr-clickup' ) . '</p>',
+				'fields'      => array(
+					array(
+						'type' => 'html',
+						'name' => 'oauth_redirect_uri',
+						'html' => '<p><strong>' . esc_html__( 'Redirect URL (add this in your ClickUp OAuth app)', 'gr-clickup' ) . '</strong></p><p><code style="word-break:break-all;">' . $redirect_display . '</code></p>',
+					),
+					array(
+						'name'        => 'oauth_client_id',
+						'label'       => esc_html__( 'OAuth Client ID', 'gr-clickup' ),
+						'type'        => 'text',
+						'class'       => 'large',
+						'description' => esc_html__( 'From your ClickUp OAuth application.', 'gr-clickup' ),
+					),
+					array(
+						'name'        => 'oauth_client_secret',
+						'label'       => esc_html__( 'OAuth Client Secret', 'gr-clickup' ),
+						'type'        => 'text',
+						'class'       => 'large',
+						'description' => esc_html__( 'Leave blank when saving to keep the existing secret.', 'gr-clickup' ),
+					),
+					array(
+						'type' => 'html',
+						'name' => 'oauth_actions',
+						'html' => $this->get_oauth_actions_html( $oauth_connected ),
+					),
+					array(
+						'type'  => 'save',
+						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
+					),
 				),
+			),
+		);
+
+		if ( $this->is_api_token_auth_allowed() ) {
+			$clickup_fields[] = array(
+				'title'       => esc_html__( 'Personal API token (advanced)', 'gr-clickup' ),
+				'description' => '<p>' . esc_html__( 'Optional: use a personal API token instead of OAuth. If both are configured, OAuth is used until you save a valid personal token.', 'gr-clickup' ) . '</p>',
 				'fields'      => array(
 					array(
 						'name'              => 'api_token',
 						'label'             => esc_html__( 'API Token', 'gr-clickup' ),
 						'type'              => 'text',
 						'class'             => 'medium',
-						'required'          => true,
+						'required'          => false,
 						'feedback_callback' => array( $this, 'validate_api_token' ),
-						'tooltip'           => esc_html__( 'Enter your ClickUp API token to connect to your account.', 'gr-clickup' ),
-						'description'       => esc_html__( 'The API token allows this plugin to connect to your ClickUp account.', 'gr-clickup' ),
+						'tooltip'           => esc_html__( 'Enter your ClickUp personal API token (pk_…).', 'gr-clickup' ),
+						'description'       => esc_html__( 'Saving a valid token removes the OAuth access token.', 'gr-clickup' ),
 					),
 					array(
 						'type'  => 'save',
@@ -390,24 +736,30 @@ class GRClickUp extends GFFeedAddOn {
 						'html' => $this->get_api_token_help_html(),
 					),
 				),
-			),
+			);
+		}
+
+		return array_merge(
+			$clickup_fields,
 			array(
-				'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
-				'description' => $this->get_license_section_description(),
-				'fields'      => array(
-					array(
-						'name'        => 'license_key',
-						'label'       => esc_html__( 'License key', 'gr-clickup' ),
-						'type'        => 'text',
-						'class'       => 'large',
-						'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
-					),
-					array(
-						'type'  => 'save',
-						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
+				array(
+					'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
+					'description' => $this->get_license_section_description(),
+					'fields'      => array(
+						array(
+							'name'        => 'license_key',
+							'label'       => esc_html__( 'License key', 'gr-clickup' ),
+							'type'        => 'text',
+							'class'       => 'large',
+							'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
+						),
+						array(
+							'type'  => 'save',
+							'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
+						),
 					),
 				),
-			),
+			)
 		);
 	}
 
@@ -440,13 +792,21 @@ class GRClickUp extends GFFeedAddOn {
 	 * @return bool
 	 */
 	public function validate_api_token( $value ) {
-		if ( empty( $value ) ) {
-			$this->log_error( __METHOD__ . '(): No API token provided for validation' );
-			return false;
+		$value = is_string( $value ) ? trim( $value ) : '';
+
+		if ( $value === '' ) {
+			$oauth = get_option( GR_ClickUp_API::get_oauth_access_token_option_name(), '' );
+			if ( is_string( $oauth ) && $oauth !== '' ) {
+				return true;
+			}
+			$existing = get_option( 'gr_clickup_api_token', '' );
+			return is_string( $existing ) && $existing !== '';
 		}
+
 		$is_valid = $this->api->validate_token( $value );
 		if ( $is_valid ) {
 			$this->log_debug( __METHOD__ . '(): API token validated successfully' );
+			$this->api->clear_credential_cache();
 			$this->clear_clickup_caches();
 		} else {
 			$this->log_error( __METHOD__ . '(): API token validation failed' );
@@ -481,6 +841,7 @@ class GRClickUp extends GFFeedAddOn {
 		}
 		parent::uninstall( $force );
 		delete_option( 'gr_clickup_api_token' );
+		delete_option( GR_ClickUp_API::get_oauth_access_token_option_name() );
 		delete_option( 'gr_clickup_slug_migration_done' );
 		delete_site_transient( 'gr_clickup_update_check' );
 		global $wpdb;
@@ -1059,10 +1420,13 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
+	 * @param string $button  Existing header markup.
+	 * @param array  $settings Current settings (GF passes when applicable).
 	 * @return string
 	 */
-	public function settings_header_buttons() {
-		return '';
+	public function settings_header_buttons( $button = '', $settings = null ) {
+		unset( $settings );
+		return $button;
 	}
 
 	/**

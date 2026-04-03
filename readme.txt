@@ -5,7 +5,7 @@ Tags: gravity forms, clickup, integration, tasks, documents
 Requires at least: 5.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-2
+Stable tag: 1.0.0-beta-3
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -29,7 +29,9 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 * Conditional logic support
 * Automatic feed naming
 * Real-time dropdown population for spaces, folders, and lists
-* Secure API token storage
+* ClickUp OAuth 2.0 connection (default)
+* Optional personal API token for developers (via filter)
+* Secure credential storage
 * Comprehensive error logging
 
 == Installation ==
@@ -37,23 +39,32 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 1. Upload the plugin folder to the `/wp-content/plugins/` directory (any folder name is fine; the add-on registers as `gr-clickup`)
 2. Activate the plugin through the 'Plugins' menu in WordPress
 3. Go to Forms > Settings > ClickUp
-4. Enter your ClickUp API Token
-5. Click "Save Settings"
+4. In ClickUp (Settings → Apps), create an OAuth app and set the redirect URL to the exact URL shown on the settings screen
+5. Enter the OAuth Client ID and Client Secret, save settings, then click "Connect to ClickUp" and approve access
 
-= Getting Your ClickUp API Token =
+= Personal API token (developers only) =
+
+To show the legacy personal API token field in settings, add this to a small custom plugin or your theme’s `functions.php`:
+
+`add_filter( 'gr_clickup_allow_api_token_auth', '__return_true' );`
+
+When both OAuth and a personal token exist, saving a valid personal token replaces OAuth. Connecting with OAuth removes the stored personal token.
+
+= Getting a personal API token (optional) =
 
 1. Log in to your ClickUp account
-2. Click on your profile picture in the bottom left
-3. Go to Settings
-4. Click on "Apps" in the left sidebar
-5. Find "API Token" and click "Generate"
-6. Copy the generated token
+2. Open Settings → Apps
+3. Under API Token, generate or copy your token (starts with `pk_`)
 
 == Frequently Asked Questions ==
 
-= Where do I find my ClickUp API token? =
+= How do I connect to ClickUp? =
 
-You can find your API token in your ClickUp account settings under the "Apps" section.
+Use OAuth from Forms → Settings → ClickUp: create a ClickUp OAuth app, register the redirect URL shown there, save your Client ID and Secret, then connect.
+
+= Can I use a personal API token instead? =
+
+Only if you enable it with the `gr_clickup_allow_api_token_auth` filter (see Installation). The default UI is OAuth-only.
 
 = Can I map multiple form fields to the task description? =
 
@@ -70,6 +81,13 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 3. Field Mapping Options
 
 == Changelog ==
+
+= 1.0.0-beta-3 =
+* Default ClickUp connection is OAuth 2.0 (authorization code); settings show redirect URL, Client ID/Secret, Connect / Disconnect
+* Personal API token UI is hidden unless `gr_clickup_allow_api_token_auth` filter returns true
+* API requests send `Authorization: Bearer` for OAuth tokens and raw token for personal `pk_` keys; 401 clears the matching credential
+* Legacy installs with only a stored personal token keep working; optional admin notice suggests migrating to OAuth
+* Uninstall removes OAuth access token option
 
 = 1.0.0-beta-2 =
 * Rebranded add-on identifiers to Gravity Ranger `gr-clickup` (classes/constants use GR prefix)
@@ -88,6 +106,9 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 
 == Upgrade Notice ==
 
+= 1.0.0-beta-3 =
+Connect via OAuth from Forms → Settings → ClickUp. Existing personal tokens continue to work until you connect with OAuth (which replaces them) or you clear the token.
+
 = 1.0.0-beta-2 =
 If you used beta-1, upgrade runs a one-time migration from `gf-clickup` to `gr-clickup`. Re-save ClickUp settings if anything looks missing.
 
@@ -97,7 +118,7 @@ All New...ClickUp Add-On Beta. Integrate Gravity Forms with ClickUp
 == Privacy ==
 
 This plugin:
-* Stores your ClickUp API token securely in WordPress options
+* Stores OAuth access tokens and optional personal API tokens in WordPress options (OAuth Client Secret is stored in add-on settings)
 * Does not store any personal data beyond what is necessary for the integration
 * Uses WordPress's built-in security measures for data protection
-* Only communicates with the ClickUp API when processing forms or loading admin options 
+* Only communicates with the ClickUp API when processing forms or loading admin options

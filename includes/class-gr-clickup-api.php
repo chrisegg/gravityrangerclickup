@@ -32,11 +32,20 @@ class GR_ClickUp_API {
 	private $api_base_url = 'https://api.clickup.com/api/';
 
 	/**
-	 * API token instance variable.
+	 * Cached credential string for this request cycle (personal override or resolved token).
 	 *
 	 * @var string|null
 	 */
 	private $api_token = null;
+
+	/**
+	 * Clear resolved credential cache (call after connect/disconnect or auth change).
+	 *
+	 * @return void
+	 */
+	public function clear_credential_cache() {
+		$this->api_token = null;
+	}
 
 	/**
 	 * Constructor.
@@ -70,16 +79,20 @@ class GR_ClickUp_API {
 	}
 
 	/**
-	 * Get the stored API token.
+	 * OAuth access token option name.
 	 *
-	 * @since 1.0.0
 	 * @return string
 	 */
-	public function get_api_token() {
-		if ( $this->api_token !== null ) {
-			return $this->api_token;
-		}
+	public static function get_oauth_access_token_option_name() {
+		return 'gr_clickup_oauth_access_token';
+	}
 
+	/**
+	 * Get stored personal API token only (not OAuth).
+	 *
+	 * @return string
+	 */
+	private function get_stored_personal_token() {
 		$token = get_option( 'gr_clickup_api_token' );
 
 		if ( empty( $token ) ) {
@@ -91,10 +104,57 @@ class GR_ClickUp_API {
 			}
 		}
 
-		$this->log_debug( __METHOD__ . '(): API token ' . ( empty( $token ) ? 'not found' : 'found' ) );
-		$this->api_token = $token;
+		return is_string( $token ) ? $token : '';
+	}
 
-		return $token;
+	/**
+	 * Resolve credential: OAuth access token takes precedence over personal token.
+	 *
+	 * @return array{secret:string,authorization:string,mode:string} mode is oauth|personal|instance_personal.
+	 */
+	private function resolve_auth_for_request() {
+		if ( $this->api_token !== null ) {
+			$secret = $this->api_token;
+			return array(
+				'secret'         => $secret,
+				'authorization' => $secret,
+				'mode'           => 'instance_personal',
+			);
+		}
+
+		$oauth = get_option( self::get_oauth_access_token_option_name(), '' );
+		if ( is_string( $oauth ) && $oauth !== '' ) {
+			return array(
+				'secret'         => $oauth,
+				'authorization' => 'Bearer ' . $oauth,
+				'mode'           => 'oauth',
+			);
+		}
+
+		$personal = $this->get_stored_personal_token();
+		return array(
+			'secret'         => $personal,
+			'authorization' => $personal,
+			'mode'           => 'personal',
+		);
+	}
+
+	/**
+	 * Active credential string for caches and compatibility (OAuth access token or personal token).
+	 *
+	 * @since 1.0.0
+	 * @return string
+	 */
+	public function get_api_token() {
+		if ( $this->api_token !== null ) {
+			return $this->api_token;
+		}
+
+		$auth = $this->resolve_auth_for_request();
+		$this->log_debug( __METHOD__ . '(): Credential ' . ( $auth['secret'] === '' ? 'not found' : 'found' ) );
+		$this->api_token = $auth['secret'];
+
+		return $this->api_token;
 	}
 
 	/**
@@ -107,25 +167,31 @@ class GR_ClickUp_API {
 	 * @return array|WP_Error The response or WP_Error on failure.
 	 */
 	public function request( $endpoint, $args = array(), $api_version = 'v2' ) {
-		$token = $this->get_api_token();
+		$auth = $this->resolve_auth_for_request();
 
-		if ( empty( $token ) ) {
-			$this->log_error( __METHOD__ . '(): No API token configured' );
-			return new WP_Error( 'no_token', 'No API token configured' );
+		if ( $auth['secret'] === '' ) {
+			$this->log_error( __METHOD__ . '(): No ClickUp credentials configured' );
+			return new WP_Error( 'no_token', 'No ClickUp credentials configured' );
 		}
 
 		$endpoint = preg_replace( '/[^a-zA-Z0-9\/_\-\?=&]/', '', $endpoint );
 
+		$base_headers = array(
+			'Authorization' => $auth['authorization'],
+			'Content-Type'  => 'application/json',
+		);
+
 		$default_args = array(
-			'headers' => array(
-				'Authorization' => $token,
-				'Content-Type'  => 'application/json',
-			),
+			'headers' => $base_headers,
 			'method'  => 'GET',
 			'timeout' => 30,
 		);
 
 		$args = wp_parse_args( $args, $default_args );
+
+		$custom_headers = isset( $args['headers'] ) && is_array( $args['headers'] ) ? $args['headers'] : array();
+		$args['headers'] = array_merge( $base_headers, $custom_headers );
+		$args['headers']['Authorization'] = $auth['authorization'];
 
 		$url = $this->api_base_url . $api_version . '/' . ltrim( $endpoint, '/' );
 
@@ -159,9 +225,14 @@ class GR_ClickUp_API {
 		}
 
 		if ( 401 === $response_code ) {
-			delete_option( 'gr_clickup_api_token' );
-			$this->log_error( __METHOD__ . '(): API token is invalid' );
-			return new WP_Error( 'invalid_token', 'API token is invalid' );
+			if ( 'oauth' === $auth['mode'] ) {
+				delete_option( self::get_oauth_access_token_option_name() );
+			} elseif ( 'personal' === $auth['mode'] || 'instance_personal' === $auth['mode'] ) {
+				delete_option( 'gr_clickup_api_token' );
+			}
+			$this->clear_credential_cache();
+			$this->log_error( __METHOD__ . '(): ClickUp credentials are invalid or expired' );
+			return new WP_Error( 'invalid_token', 'ClickUp credentials are invalid or expired' );
 		}
 
 		if ( $response_code < 200 || $response_code >= 300 ) {
@@ -482,6 +553,8 @@ class GR_ClickUp_API {
 
 			set_transient( 'gr_clickup_workspaces_' . md5( $token ), $response['teams'], DAY_IN_SECONDS );
 			update_option( 'gr_clickup_api_token', $token, false );
+			delete_option( self::get_oauth_access_token_option_name() );
+			$this->clear_credential_cache();
 
 			return true;
 		} catch ( Exception $e ) {
@@ -489,6 +562,52 @@ class GR_ClickUp_API {
 			$this->api_token = $original_token;
 			return false;
 		}
+	}
+
+	/**
+	 * Exchange an OAuth authorization code for an access token (no auth header).
+	 *
+	 * @param string $client_id     OAuth client ID.
+	 * @param string $client_secret OAuth client secret.
+	 * @param string $code          Authorization code from redirect.
+	 * @return array|WP_Error Response with access_token or error.
+	 */
+	public static function exchange_oauth_code( $client_id, $client_secret, $code ) {
+		$response = wp_remote_post(
+			'https://api.clickup.com/api/v2/oauth/token',
+			array(
+				'timeout' => 30,
+				'headers' => array(
+					'Content-Type' => 'application/json',
+				),
+				'body'    => wp_json_encode(
+					array(
+						'client_id'     => $client_id,
+						'client_secret' => $client_secret,
+						'code'          => $code,
+					)
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$http_code = wp_remote_retrieve_response_code( $response );
+		$raw       = wp_remote_retrieve_body( $response );
+		$data      = json_decode( $raw, true );
+
+		if ( $http_code < 200 || $http_code >= 300 ) {
+			$err = is_array( $data ) && isset( $data['err'] ) ? $data['err'] : __( 'Token exchange failed', 'gr-clickup' );
+			return new WP_Error( 'oauth_token', $err );
+		}
+
+		if ( ! is_array( $data ) || empty( $data['access_token'] ) || ! is_string( $data['access_token'] ) ) {
+			return new WP_Error( 'oauth_token', __( 'Invalid token response from ClickUp.', 'gr-clickup' ) );
+		}
+
+		return $data;
 	}
 
 	/**
@@ -564,9 +683,7 @@ class GR_ClickUp_API {
 				'method'  => 'POST',
 				'body'    => wp_json_encode( $sanitized_data ),
 				'headers' => array(
-					'Authorization' => $this->get_api_token(),
-					'Content-Type'  => 'application/json',
-					'Accept'        => 'application/json',
+					'Accept' => 'application/json',
 				),
 			),
 			'v3'
@@ -603,9 +720,7 @@ class GR_ClickUp_API {
 				'method'  => 'POST',
 				'body'    => wp_json_encode( $sanitized_data ),
 				'headers' => array(
-					'Authorization' => $this->get_api_token(),
-					'Content-Type'  => 'application/json',
-					'Accept'        => 'application/json',
+					'Accept' => 'application/json',
 				),
 			),
 			'v3'
