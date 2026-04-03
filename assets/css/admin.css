@@ -109,8 +109,8 @@
 }
 
 /* Improved field layout */
-.gf-clickup_feed_setting .gform-settings-input--select,
-.gf-clickup_feed_setting .gform-settings-input--text {
+.gr-clickup_feed_setting .gform-settings-input--select,
+.gr-clickup_feed_setting .gform-settings-input--text {
     width: 100%;
     max-width: 450px;
 }
@@ -120,7 +120,7 @@
     width: 30%;
 }
 
-.feeds-list-table .column-action_type {
+.feeds-list-table .column-content_type {
     width: 15%;
 }
 

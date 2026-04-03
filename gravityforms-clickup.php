@@ -3,12 +3,13 @@
  * Plugin Name: ClickUp For Gravity Forms
  * Plugin URI: https://www.gravityranger.com/plugins
  * Description: Integrates Gravity Forms with ClickUp, allowing you to create tasks, documents, and manage projects directly from your form submissions.
- * Version: 1.0.0-beta-1
- * Author: Gravity Ranger
+ * Version: 1.0.0-beta-4
+ * Author: Chris Eggleston
  * Author URI: https://gravityranger.com
  * License: GPL-2.0+
- * Text Domain: gf-clickup
+ * Text Domain: gr-clickup
  * Domain Path: /languages
+ * Update URI: https://www.gravityranger.com/plugins/clickup-gravity-forms/
  *
  * ------------------------------------------------------------------------
  * Copyright 2025 Chris Eggleston
@@ -27,43 +28,60 @@
  * along with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Prevent direct access to this file
 defined( 'ABSPATH' ) || die( 'Access denied.' );
 
-// Define plugin constants
-define( 'GF_CLICKUP_VERSION', '1.0.0-beta-1' );
-define( 'GF_CLICKUP_MIN_GF_VERSION', '2.5' );
-define( 'GF_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
-define( 'GF_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
+define( 'GR_CLICKUP_MAIN_FILE', __FILE__ );
+define( 'GR_CLICKUP_VERSION', '1.0.0-beta-4' );
+define( 'GR_CLICKUP_MIN_GF_VERSION', '2.5' );
+define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
+define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
+define( 'GR_CLICKUP_SLUG', 'gr-clickup' );
+
+if ( ! defined( 'GR_CLICKUP_LICENSE_API_BASE' ) ) {
+	define( 'GR_CLICKUP_LICENSE_API_BASE', '' );
+}
+if ( ! defined( 'GR_CLICKUP_PRODUCT_SLUG' ) ) {
+	define( 'GR_CLICKUP_PRODUCT_SLUG', 'gr-clickup' );
+}
 
 /**
- * Plugin initialization function.
- * Loads the required dependencies and registers the add-on with Gravity Forms.
+ * On activation, drop cached ClickUp data so the next load is fresh.
  *
- * @since 1.0.0
  * @return void
  */
-function gf_clickup_load() {
+function gr_clickup_activate() {
+	global $wpdb;
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+	$wpdb->query(
+		"DELETE FROM {$wpdb->options} WHERE option_name LIKE '_transient_gr_clickup%' OR option_name LIKE '_transient_timeout_gr_clickup%' OR option_name LIKE '_transient_gf_clickup%' OR option_name LIKE '_transient_timeout_gf_clickup%'"
+	);
+}
+
+register_activation_hook( GR_CLICKUP_MAIN_FILE, 'gr_clickup_activate' );
+
+/**
+ * Loads the feed add-on and registers it with Gravity Forms.
+ *
+ * @return void
+ */
+function gr_clickup_load() {
 	if ( ! method_exists( 'GFForms', 'include_feed_addon_framework' ) ) {
 		return;
 	}
 
-	// Include the feed add-on framework
 	GFForms::include_feed_addon_framework();
 
-	// Load our add-on class
-	require_once( 'class-gf-clickup.php' );
-	GFAddOn::register( 'GFClickUp' );
+	require_once GR_CLICKUP_PATH . 'class-gr-clickup.php';
+	GFAddOn::register( 'GRClickUp' );
 }
 
-add_action( 'gform_loaded', 'gf_clickup_load', 5 );
+add_action( 'gform_loaded', 'gr_clickup_load', 5 );
 
 /**
- * Get instance of the GFClickUp class.
+ * Accessor for the add-on singleton.
  *
- * @since 1.0.0
- * @return GFClickUp
+ * @return GRClickUp
  */
-function gf_clickup() {
-	return GFClickUp::get_instance();
+function gr_clickup() {
+	return GRClickUp::get_instance();
 }
