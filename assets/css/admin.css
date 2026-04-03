@@ -60,23 +60,42 @@
     box-sizing: border-box;
 }
 
-.clickup-api-instructions__oauth-note {
-    margin: 0 0 12px;
-    color: #50575e;
-    font-size: 13px;
-    line-height: 1.5;
-}
-
-.clickup-api-instructions__redirect {
-    display: inline-block;
-    margin-top: 8px;
-    padding: 8px 10px;
-    word-break: break-all;
-    font-size: 12px;
-    line-height: 1.45;
-    background: #fff;
+/* OAuth redirect URL + copy (separate from instruction lists) */
+.gr-clickup-redirect-block {
+    margin: 0 0 20px;
+    padding: 12px 14px;
+    background: #f6f7f7;
     border: 1px solid #c3c4c7;
     border-radius: 2px;
+}
+
+.gr-clickup-redirect-block__label {
+    margin: 0 0 4px;
+}
+
+.gr-clickup-redirect-block .description {
+    margin-top: 0;
+}
+
+.gr-clickup-redirect-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.gr-clickup-redirect-input {
+    flex: 1 1 240px;
+    min-width: 0;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 12px;
+}
+
+/* OAuth actions: use GF Settings classes "primary button large" / "button large" — see gravityforms/assets/css/src/admin/settings/_buttons.pcss */
+
+.gr-clickup-oauth-actions__row {
+    margin: 12px 0 0;
 }
 
 /* Help Icons */
