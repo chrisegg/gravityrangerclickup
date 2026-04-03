@@ -52,10 +52,31 @@
     color: #2a7530;
 }
 
-/* API Token field */
-#api_token {
-    width: 320px;
-    padding: 6px;
+/* API Token field (full width in settings panel) */
+.gform-settings-panel__content .gr-clickup-api-token-field,
+.gform-settings-panel__content #api_token {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
+.clickup-api-instructions__oauth-note {
+    margin: 0 0 12px;
+    color: #50575e;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.clickup-api-instructions__redirect {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 8px 10px;
+    word-break: break-all;
+    font-size: 12px;
+    line-height: 1.45;
+    background: #fff;
+    border: 1px solid #c3c4c7;
+    border-radius: 2px;
 }
 
 /* Help Icons */

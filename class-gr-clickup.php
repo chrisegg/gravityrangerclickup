@@ -680,10 +680,12 @@ class GRClickUp extends GFFeedAddOn {
 
 		$redirect_display = esc_html( $this->get_clickup_settings_admin_url() );
 
-		$clickup_fields = array(
-			array(
+		$clickup_fields = array();
+
+		if ( ! $this->is_api_token_auth_allowed() ) {
+			$clickup_fields[] = array(
 				'title'       => esc_html__( 'ClickUp connection', 'gr-clickup' ),
-				'description' => '<p>' . esc_html__( 'Create an OAuth app in ClickUp (Settings → Apps), add the redirect URL below, then save your Client ID and Secret here and connect.', 'gr-clickup' ) . '</p>',
+				'description' => '<p>' . esc_html__( 'Create an OAuth app in ClickUp (Settings → ClickUp API), add the redirect URL below, then save your Client ID and Secret here and connect.', 'gr-clickup' ) . '</p>',
 				'fields'      => array(
 					array(
 						'type' => 'html',
@@ -714,32 +716,31 @@ class GRClickUp extends GFFeedAddOn {
 						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
 					),
 				),
-			),
-		);
+			);
+		}
 
 		if ( $this->is_api_token_auth_allowed() ) {
 			$clickup_fields[] = array(
 				'title'       => esc_html__( 'Personal API token (advanced)', 'gr-clickup' ),
-				'description' => '<p>' . esc_html__( 'Optional: use a personal API token instead of OAuth. If both are configured, OAuth is used until you save a valid personal token.', 'gr-clickup' ) . '</p>',
+				'description' => '<p>' . esc_html__( 'Use your ClickUp personal API token (pk_…). Saving a valid token removes any stored OAuth access token.', 'gr-clickup' ) . '</p>',
 				'fields'      => array(
-					array(
-						'name'              => 'api_token',
-						'label'             => esc_html__( 'API Token', 'gr-clickup' ),
-						'type'              => 'text',
-						'class'             => 'medium',
-						'required'          => false,
-						'feedback_callback' => array( $this, 'validate_api_token' ),
-						'tooltip'           => esc_html__( 'Enter your ClickUp personal API token (pk_…).', 'gr-clickup' ),
-						'description'       => esc_html__( 'Saving a valid token removes the OAuth access token.', 'gr-clickup' ),
-					),
-					array(
-						'type'  => 'save',
-						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
-					),
 					array(
 						'type' => 'html',
 						'name' => 'api_token_help',
 						'html' => $this->get_api_token_help_html(),
+					),
+					array(
+						'name'              => 'api_token',
+						'label'             => esc_html__( 'API Token', 'gr-clickup' ),
+						'type'              => 'text',
+						'class'             => 'large gr-clickup-api-token-field',
+						'required'          => false,
+						'feedback_callback' => array( $this, 'validate_api_token' ),
+						'tooltip'           => esc_html__( 'Enter your ClickUp personal API token (pk_…).', 'gr-clickup' ),
+					),
+					array(
+						'type'  => 'save',
+						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
 					),
 				),
 			);
@@ -788,6 +789,7 @@ class GRClickUp extends GFFeedAddOn {
 	 * @return string
 	 */
 	private function get_api_token_help_html() {
+		$gr_clickup_oauth_redirect_url = $this->get_clickup_settings_admin_url();
 		ob_start();
 		include GR_CLICKUP_PATH . 'includes/api-token-help.php';
 		return ob_get_clean();
