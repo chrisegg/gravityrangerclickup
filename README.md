@@ -100,6 +100,10 @@ For support, please create an issue in the GitHub repository or contact us throu
 
 ## Changelog
 
+### 1.0.0-beta-4
+
+- OAuth callback accepted when ClickUp redirects to Gravity Forms settings without `subview=gr-clickup`, as long as `state` matches our nonce
+
 ### 1.0.0-beta-3
 
 - Default connection uses ClickUp OAuth 2.0 (redirect URL, Client ID/Secret, Connect / Disconnect)

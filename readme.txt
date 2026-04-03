@@ -5,7 +5,7 @@ Tags: gravity forms, clickup, integration, tasks, documents
 Requires at least: 5.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-3
+Stable tag: 1.0.0-beta-4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -62,6 +62,10 @@ When both OAuth and a personal token exist, saving a valid personal token replac
 
 Use OAuth from Forms → Settings → ClickUp: create a ClickUp OAuth app, register the redirect URL shown there, save your Client ID and Secret, then connect.
 
+= After authorizing, ClickUp sends me to gf_settings without “subview=gr-clickup” — is that OK? =
+
+Yes. Some ClickUp redirects drop the `subview` query arg. This add-on recognizes the OAuth callback on `page=gf_settings` when the `state` parameter matches (as of 1.0.0-beta-4). Stay logged into WordPress in the same browser before you click Connect; if you see the login screen first, log in and run Connect again (authorization codes are single-use).
+
 = Can I use a personal API token instead? =
 
 Only if you enable it with the `gr_clickup_allow_api_token_auth` filter (see Installation). The default UI is OAuth-only.
@@ -81,6 +85,9 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 3. Field Mapping Options
 
 == Changelog ==
+
+= 1.0.0-beta-4 =
+* OAuth callback handled when ClickUp redirects to `page=gf_settings` without `subview=gr-clickup` (still requires valid `state` nonce)
 
 = 1.0.0-beta-3 =
 * Default ClickUp connection is OAuth 2.0 (authorization code); settings show redirect URL, Client ID/Secret, Connect / Disconnect

@@ -508,18 +508,19 @@ class GRClickUp extends GFFeedAddOn {
 			return;
 		}
 
-		$page    = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
-		$subview = isset( $_GET['subview'] ) ? sanitize_text_field( wp_unslash( $_GET['subview'] ) ) : '';
-
-		if ( 'gf_settings' !== $page || $subview !== $this->_slug ) {
-			return;
-		}
-
 		if ( ! $this->current_user_can_clickup_admin() ) {
 			return;
 		}
 
-		if ( isset( $_GET['gr_clickup_disconnect'] ) ) {
+		$page    = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
+		$subview = isset( $_GET['subview'] ) ? sanitize_text_field( wp_unslash( $_GET['subview'] ) ) : '';
+
+		if ( 'gf_settings' !== $page ) {
+			return;
+		}
+
+		// Disconnect must stay on this add-on tab (link includes subview).
+		if ( isset( $_GET['gr_clickup_disconnect'] ) && $subview === $this->_slug ) {
 			if ( ! isset( $_GET['_gr_clickup_nonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_GET['_gr_clickup_nonce'] ) ), 'gr_clickup_disconnect' ) ) {
 				return;
 			}
@@ -535,6 +536,8 @@ class GRClickUp extends GFFeedAddOn {
 			exit;
 		}
 
+		// ClickUp often redirects with only page=gf_settings&code=&state=, dropping subview=gr-clickup.
+		// Accept the callback when the state nonce is ours (avoids handling unrelated OAuth codes).
 		if ( ! isset( $_GET['code'] ) ) {
 			return;
 		}
@@ -546,13 +549,16 @@ class GRClickUp extends GFFeedAddOn {
 
 		$state = isset( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
 		if ( ! wp_verify_nonce( $state, 'gr_clickup_oauth' ) ) {
-			wp_safe_redirect(
-				add_query_arg(
-					array( 'gr_clickup_oauth' => 'invalid_state' ),
-					$this->get_clickup_settings_admin_url()
-				)
-			);
-			exit;
+			if ( $subview === $this->_slug ) {
+				wp_safe_redirect(
+					add_query_arg(
+						array( 'gr_clickup_oauth' => 'invalid_state' ),
+						$this->get_clickup_settings_admin_url()
+					)
+				);
+				exit;
+			}
+			return;
 		}
 
 		$settings = $this->get_plugin_settings();
