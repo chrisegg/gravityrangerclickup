@@ -476,7 +476,7 @@ class GRClickUp extends GFFeedAddOn {
 				'gr_clickup_disconnect',
 				'_gr_clickup_nonce'
 			);
-			$html .= '<p class="gr-clickup-oauth-actions__row"><button type="button" class="button large" onclick="window.location.href=' . wp_json_encode( $disconnect_url ) . '">' . esc_html__( 'Disconnect ClickUp', 'gr-clickup' ) . '</button></p>';
+			$html .= '<div class="gr-clickup-oauth-actions__row"><a class="button gr-clickup-oauth-disconnect" href="' . esc_url( $disconnect_url ) . '">' . esc_html__( 'Disconnect ClickUp', 'gr-clickup' ) . '</a></div>';
 			return $html;
 		}
 
@@ -488,7 +488,7 @@ class GRClickUp extends GFFeedAddOn {
 		}
 
 		$authorize_url = $this->get_oauth_authorize_url( $client_id );
-		$html         .= '<p class="gr-clickup-oauth-actions__row"><button type="button" class="primary button large" onclick="window.location.href=' . wp_json_encode( $authorize_url ) . '">' . esc_html__( 'Connect to ClickUp', 'gr-clickup' ) . '</button></p>';
+		$html         .= '<div class="gr-clickup-oauth-actions__row"><button type="button" class="gform-button gform-button--size-xs gform-button--width-auto gr-clickup-oauth-btn-connect" onclick=\'window.location.href=' . wp_json_encode( $authorize_url ) . '\'><span class="gform-button__text">' . esc_html__( 'Connect to ClickUp', 'gr-clickup' ) . '</span></button></div>';
 
 		return $html;
 	}
@@ -829,28 +829,27 @@ class GRClickUp extends GFFeedAddOn {
 			);
 		}
 
-		return array_merge(
-			$clickup_fields,
+		$license_section = array(
 			array(
-				array(
-					'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
-					'description' => $this->get_license_section_description(),
-					'fields'      => array(
-						array(
-							'name'        => 'license_key',
-							'label'       => esc_html__( 'License key', 'gr-clickup' ),
-							'type'        => 'text',
-							'class'       => 'large',
-							'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
-						),
-						array(
-							'type'  => 'save',
-							'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
-						),
+				'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
+				'description' => $this->get_license_section_description(),
+				'fields'      => array(
+					array(
+						'name'        => 'license_key',
+						'label'       => esc_html__( 'License key', 'gr-clickup' ),
+						'type'        => 'text',
+						'class'       => 'large',
+						'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
+					),
+					array(
+						'type'  => 'save',
+						'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
 					),
 				),
-			)
+			),
 		);
+
+		return array_merge( $license_section, $clickup_fields );
 	}
 
 	/**
@@ -858,14 +857,14 @@ class GRClickUp extends GFFeedAddOn {
 	 */
 	private function get_license_section_description() {
 		$base = GR_CLICKUP_LICENSE_API_BASE;
-		if ( $base ) {
-			return '<p>' . esc_html__( 'Updates are delivered from your vendor site when your license is active.', 'gr-clickup' ) . '</p>'
-				. '<p>' . esc_html__( 'On the vendor server, register this product with slug', 'gr-clickup' ) . ' <code>' . esc_html( (string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ) ) . '</code> '
-				. esc_html__( 'and release asset filename', 'gr-clickup' ) . ' <code>gravityforms-clickup.zip</code> '
-				. esc_html__( '(built by GitHub Actions when you publish a release).', 'gr-clickup' ) . '</p>';
+		if ( ! $base ) {
+			return '';
 		}
-		return '<p>' . esc_html__( 'Define GR_CLICKUP_LICENSE_API_BASE in wp-config.php (vendor REST base URL, e.g. https://example.com/wp-json/grr/v1) to enable updates.', 'gr-clickup' ) . '</p>'
-			. '<p>' . esc_html__( 'Releases must attach gravityforms-clickup.zip via .github/workflows/release-plugin.yml so the vendor webhook can ingest updates.', 'gr-clickup' ) . '</p>';
+
+		return '<p>' . esc_html__( 'Updates are delivered from your vendor site when your license is active.', 'gr-clickup' ) . '</p>'
+			. '<p>' . esc_html__( 'On the vendor server, register this product with slug', 'gr-clickup' ) . ' <code>' . esc_html( (string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ) ) . '</code> '
+			. esc_html__( 'and release asset filename', 'gr-clickup' ) . ' <code>gravityforms-clickup.zip</code> '
+			. esc_html__( '(built by GitHub Actions when you publish a release).', 'gr-clickup' ) . '</p>';
 	}
 
 	/**
@@ -913,7 +912,10 @@ class GRClickUp extends GFFeedAddOn {
 			<p class="description"><?php echo esc_html( $description ); ?></p>
 			<div class="gr-clickup-redirect-row">
 				<input type="text" readonly="readonly" class="large-text gr-clickup-redirect-input" id="<?php echo esc_attr( $id ); ?>" value="<?php echo $url_attr; ?>" />
-				<button type="button" class="button large gr-clickup-copy-redirect" data-copy-target="<?php echo esc_attr( $target ); ?>"><?php esc_html_e( 'Copy', 'gr-clickup' ); ?></button>
+				<button type="button" class="gform-button gform-button--size-xs gform-button--white gform-button--width-auto gform-button--icon-trailing gr-clickup-copy-redirect" data-copy-target="<?php echo esc_attr( $target ); ?>">
+					<span class="gform-button__text gform-button__text--inactive"><?php esc_html_e( 'Copy URL', 'gr-clickup' ); ?></span>
+					<span class="gform-icon gform-icon--copy gform-button__icon" aria-hidden="true"></span>
+				</button>
 			</div>
 		</div>
 		<?php

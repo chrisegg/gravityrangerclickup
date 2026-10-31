@@ -90,12 +90,75 @@
     min-width: 0;
     font-family: ui-monospace, Menlo, Consolas, monospace;
     font-size: 12px;
+    box-sizing: border-box;
+    height: 2rem;
+    min-height: 2rem;
+    line-height: 2rem;
+    padding: 0 0.5rem;
 }
 
-/* OAuth actions: use GF Settings classes "primary button large" / "button large" — see gravityforms/assets/css/src/admin/settings/_buttons.pcss */
+.gr-clickup-redirect-row .gr-clickup-copy-redirect {
+    flex-shrink: 0;
+    align-self: center;
+}
+
+/* OAuth actions: Gravity Forms compact buttons (same pattern as core add-ons, e.g. Stripe webhook copy). */
 
 .gr-clickup-oauth-actions__row {
     margin: 12px 0 0;
+}
+
+.gr-clickup-oauth-actions__row .gform-button {
+    flex-shrink: 0;
+}
+
+/* Disconnect — same pattern as Stripe add-on (WP secondary .button link, not gform-button). */
+.gr-clickup-oauth-actions__row .gr-clickup-oauth-disconnect.button {
+    display: inline-block;
+    margin-top: 0.5em;
+    margin-bottom: 0;
+    font-weight: 500;
+    font-size: 0.875rem;
+    line-height: 0.875rem;
+    height: 2.3125rem;
+    min-height: 0;
+    padding: 0.625rem 1.125rem;
+    color: var(--wp-admin-theme-color, #3858e9);
+    background: #fff;
+    border: 1px solid #366e92;
+    border-radius: 3px;
+    box-shadow: 0 2px 1px rgba(28, 31, 63, 0.0634624);
+    text-decoration: none;
+    vertical-align: top;
+    box-sizing: border-box;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.gr-clickup-oauth-actions__row .gr-clickup-oauth-disconnect.button:hover,
+.gr-clickup-oauth-actions__row .gr-clickup-oauth-disconnect.button:focus {
+    color: var(--wp-admin-theme-color-darker-10, #2145e6);
+    background: #fff;
+    border-color: #366e92;
+    box-shadow: 0 2px 1px rgba(28, 31, 63, 0.0634624);
+}
+
+/* Primary connect — GF-solid variant name differs by version; match admin theme. */
+.gr-clickup-oauth-btn-connect.gform-button {
+    background: var(--wp-admin-theme-color, #3858e9);
+    border: 1px solid var(--wp-admin-theme-color, #3858e9);
+    color: #fff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    font-weight: 500;
+}
+
+.gr-clickup-oauth-btn-connect.gform-button:hover,
+.gr-clickup-oauth-btn-connect.gform-button:focus {
+    background: var(--wp-admin-theme-color-darker-10, #2145e6);
+    border-color: var(--wp-admin-theme-color-darker-10, #2145e6);
+    color: #fff;
 }
 
 /* Help Icons */

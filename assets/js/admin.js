@@ -383,25 +383,29 @@
 		copyRedirectUrl: function(e) {
 			e.preventDefault();
 			var $btn = $(this);
+			var $label = $btn.find('.gform-button__text').first();
+			if (!$label.length) {
+				$label = $btn;
+			}
 			var sel = $btn.data('copy-target');
 			var $input = sel ? $(sel) : $();
 			if (!$input.length) {
 				return;
 			}
 			var text = String($input.val() || '');
-			var origLabel = $btn.text();
+			var origLabel = $label.text().trim();
 			var i18n = (typeof GRClickUpAjax !== 'undefined' && GRClickUpAjax.i18n) ? GRClickUpAjax.i18n : {};
 			var copiedMsg = i18n.redirectCopied || 'Copied!';
 			var failMsg = i18n.redirectCopyFailed || 'Could not copy. Select the URL and copy manually.';
 
 			var restoreLabel = function() {
 				setTimeout(function() {
-					$btn.text(origLabel);
+					$label.text(origLabel);
 				}, 2000);
 			};
 
 			var setFeedback = function(ok) {
-				$btn.text(ok ? copiedMsg : failMsg);
+				$label.text(ok ? copiedMsg : failMsg);
 				restoreLabel();
 			};
 
