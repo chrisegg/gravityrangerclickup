@@ -3,7 +3,7 @@
  * Plugin Name: ClickUp For Gravity Forms
  * Plugin URI: https://www.gravityranger.com/plugins
  * Description: Integrates Gravity Forms with ClickUp, allowing you to create tasks, documents, and manage projects directly from your form submissions.
- * Version: 1.0.0-beta-4
+ * Version: 1.0.0-beta-5
  * Author: Chris Eggleston
  * Author URI: https://gravityranger.com
  * License: GPL-2.0+
@@ -31,7 +31,7 @@
 defined( 'ABSPATH' ) || die( 'Access denied.' );
 
 define( 'GR_CLICKUP_MAIN_FILE', __FILE__ );
-define( 'GR_CLICKUP_VERSION', '1.0.0-beta-4' );
+define( 'GR_CLICKUP_VERSION', '1.0.0-beta-5' );
 define( 'GR_CLICKUP_MIN_GF_VERSION', '2.5' );
 define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
@@ -76,6 +76,20 @@ function gr_clickup_load() {
 }
 
 add_action( 'gform_loaded', 'gr_clickup_load', 5 );
+
+/**
+ * Registers the ClickUp workflow step when Gravity Flow is active.
+ *
+ * @since 1.0.0-beta-5
+ * @return void
+ */
+function gr_clickup_load_flow_step() {
+	if ( class_exists( 'Gravity_Flow_Step_Feed_Add_On' ) && class_exists( 'Gravity_Flow_Steps' ) ) {
+		require_once GR_CLICKUP_PATH . 'includes/class-gr-clickup-flow-step.php';
+	}
+}
+
+add_action( 'gravityflow_loaded', 'gr_clickup_load_flow_step' );
 
 /**
  * Accessor for the add-on singleton.

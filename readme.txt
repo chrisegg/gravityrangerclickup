@@ -5,7 +5,7 @@ Tags: gravity forms, clickup, integration, tasks, documents
 Requires at least: 5.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-4
+Stable tag: 1.0.0-beta-5
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,6 +25,9 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
   * Due Date (for tasks)
   * Task Status
   * Assignee
+* Map form fields to ClickUp custom fields
+* Update existing tasks (status and custom fields)
+* Gravity Flow workflow step
 * Support for all ClickUp workspaces, spaces, folders, and lists
 * Conditional logic support
 * Automatic feed naming
@@ -85,6 +88,13 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 3. Field Mapping Options
 
 == Changelog ==
+
+= 1.0.0-beta-5 =
+* Added custom field mapping on task feeds (text, email, phone, URL, number, currency, checkbox, dropdown, labels, date, rating, manual progress). Dropdown and label options are matched by name.
+* Added an "Update Task" feed type to change the status and/or custom fields of the task created from the same entry, or of any task by ID.
+* Added `{clickup_task_id}` and `{clickup_task_url}` merge tags; the task ID and URL are saved to the entry.
+* Added a ClickUp workflow step for Gravity Flow.
+* Updated Create Task feeds so they don't create a second task when run again for the same entry.
 
 = 1.0.0-beta-4 =
 * OAuth callback handled when ClickUp redirects to `page=gf_settings` without `subview=gr-clickup` (still requires valid `state` nonce)

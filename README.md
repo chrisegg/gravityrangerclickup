@@ -16,6 +16,9 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
   - Due Date (for tasks)
   - Task Status
   - Assignee
+- Map form fields to ClickUp custom fields
+- Update existing tasks (status and custom fields)
+- Gravity Flow workflow step
 - Support for all ClickUp workspaces, spaces, folders, and lists
 - Conditional logic support
 - Automatic feed naming
@@ -68,7 +71,7 @@ to a small must-use plugin or a site-specific code snippet. Saving a valid perso
 3. Click "Add New"
 4. Configure the feed settings:
    - Enter a feed name (or use the default)
-   - Select content type (task or document)
+   - Select content type (create task, update task or create document)
    - Select a workspace
    - Choose a space
    - Pick a list (for tasks)
@@ -86,6 +89,38 @@ The following fields can be mapped from your form to ClickUp content properties:
 - **Status**: The task status (for tasks only)
 - **Assigned User**: The ClickUp username to assign the task to (for tasks only)
 
+### Custom Fields
+
+Once a list is selected on a task feed, a **Custom Fields** section lists that list's ClickUp custom fields. Add a row per field and pick a form field, or choose a custom value to type fixed text or merge tags.
+
+- Dropdown and label fields are matched by option name (not case sensitive), so a form choice of "Online" selects the ClickUp option "Online"
+- Phone numbers are converted to international format; ten-digit numbers are treated as +1 (change with the `gr_clickup_default_phone_country_code` filter)
+- Rows with an empty value are skipped
+- If ClickUp rejects one value, the task is still created and the problem is added as an entry note
+
+Supported types: text, text area, email, phone, URL, number, currency, checkbox, dropdown, labels, date, rating and manual progress.
+
+### Updating a Task
+
+Choose **Update Task** as the content type to change a task that already exists instead of creating one. An update feed can set the status, any custom fields, or both. Anything not listed in the feed is left alone.
+
+By default it updates the task a Create Task feed made for the same entry. To update a different task, choose "A task ID from a field or merge tag" and supply the ID or task URL.
+
+When a task is created, its ID and URL are saved to the entry and are available as `{clickup_task_id}` and `{clickup_task_url}`. Feeds run in the background shortly after submission, so these are empty in notifications sent at the moment of submission.
+
+Use feed conditional logic to control when an update feed runs, or run it from a workflow step (below).
+
+### Gravity Flow
+
+With Gravity Flow active, a **ClickUp** step type is available in the workflow editor. Select one or more ClickUp feeds on the step; those feeds are held at submission and run when the workflow reaches the step. A typical setup creates the task at the start of the workflow, then uses Update Task feeds on later steps to move it through statuses as approvals happen.
+
+### Filters
+
+- `gr_clickup_update_task_id` (task ID, feed, entry, form): choose the task an Update Task feed changes, e.g. a task created from a related entry
+- `gr_clickup_custom_field_value` (value, ClickUp field, feed, entry, form): change a value before it is converted for ClickUp
+- `gr_clickup_phone_value` (phone, raw value) and `gr_clickup_default_phone_country_code` (code)
+- `gr_clickup_allow_duplicate_task` (allow, feed, entry, form): let a Create Task feed create another task for an entry it already created one for
+
 ## Security Features
 
 - Input sanitization for all form fields
@@ -99,6 +134,15 @@ The following fields can be mapped from your form to ClickUp content properties:
 For support, please create an issue in the GitHub repository or contact us through our support channels.
 
 ## Changelog
+
+### 1.0.0-beta-5
+
+- Custom field mapping on task feeds: send form values, fixed text or merge tags to the selected list's ClickUp custom fields (text, email, phone, URL, number, currency, checkbox, dropdown, labels, date, rating, manual progress). Dropdown and label options are matched by name
+- New "Update Task" feed type: change the status and/or custom fields of the task created from the same entry, or of any task by ID
+- The task ID and URL are saved to the entry (`gr_clickup_task_id`, `gr_clickup_task_url`) and available as `{clickup_task_id}` and `{clickup_task_url}` merge tags and entry list columns
+- Gravity Flow: a ClickUp workflow step runs the selected ClickUp feeds when the workflow reaches it
+- A Create Task feed no longer creates a second task when it runs again for the same entry (override with the `gr_clickup_allow_duplicate_task` filter)
+- New filters: `gr_clickup_update_task_id`, `gr_clickup_custom_field_value`, `gr_clickup_phone_value`, `gr_clickup_default_phone_country_code`
 
 ### 1.0.0-beta-4
 
