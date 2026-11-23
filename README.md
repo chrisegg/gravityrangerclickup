@@ -125,6 +125,8 @@ Use feed conditional logic to control when an update feed runs, or run it from a
 
 Task feeds (create and update) can send files to the task. In the feed's **Attachments** section, tick any file upload field on the form. With the Gravity Flow PDF extension active you can also tick the PDF generated for the entry; run the feed from a workflow step placed after the PDF step so the file exists.
 
+Use **File Name** to name the files in ClickUp (merge tags supported, no extension needed); leave it empty to keep the original names.
+
 A file is only sent once per task, even if the feed runs again. Use the `gr_clickup_task_attachments` filter to add other files.
 
 ### Updating a task from a different form

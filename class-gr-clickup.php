@@ -1637,6 +1637,17 @@ class GRClickUp extends GFFeedAddOn {
 					'type'    => 'checkbox',
 					'choices' => $choices,
 				),
+				array(
+					'name'    => 'attachment_name',
+					'label'   => esc_html__( 'File Name', 'gr-clickup' ),
+					'type'    => 'text',
+					'class'   => 'medium merge-tag-support mt-position-right',
+					'tooltip' => sprintf(
+						'<h6>%s</h6>%s',
+						esc_html__( 'File Name', 'gr-clickup' ),
+						esc_html__( 'Optional. Name the files in ClickUp, without the extension. Merge tags are supported, e.g. APP-{entry_id}. When the feed sends more than one file, a number is added to each one after the first. Leave empty to keep the original names.', 'gr-clickup' )
+					),
+				),
 			),
 		);
 	}
@@ -1698,6 +1709,19 @@ class GRClickUp extends GFFeedAddOn {
 		 * @param array   $entry Entry.
 		 * @param array   $form  Form.
 		 */
+		// Optional custom name: "<name>.<ext>", then "<name>-2.<ext>" and so on.
+		$custom_name = isset( $meta['attachment_name'] ) ? trim( (string) $meta['attachment_name'] ) : '';
+		if ( '' !== $custom_name ) {
+			$custom_name = GFCommon::replace_variables( $custom_name, $form, $entry, false, false, false, 'text' );
+			$custom_name = sanitize_file_name( remove_accents( wp_strip_all_tags( html_entity_decode( $custom_name, ENT_QUOTES, 'UTF-8' ) ) ) );
+		}
+		if ( '' !== $custom_name ) {
+			foreach ( $files as $index => $file ) {
+				$extension               = strtolower( (string) pathinfo( $file['path'], PATHINFO_EXTENSION ) );
+				$files[ $index ]['name'] = $custom_name . ( $index > 0 ? '-' . ( $index + 1 ) : '' ) . ( '' !== $extension ? '.' . $extension : '' );
+			}
+		}
+
 		$files = apply_filters( 'gr_clickup_task_attachments', $files, $feed, $entry, $form );
 
 		return is_array( $files ) ? $files : array();
