@@ -88,11 +88,6 @@ class GRClickUp extends GFFeedAddOn {
 	private $api;
 
 	/**
-	 * @var GR_License_Updater|null
-	 */
-	private $license_updater;
-
-	/**
 	 * @var GRClickUp|null
 	 */
 	private static $_instance = null;
@@ -105,7 +100,6 @@ class GRClickUp extends GFFeedAddOn {
 		parent::__construct();
 		$this->includes();
 		$this->api = new GR_ClickUp_API( $this );
-		$this->init_license_updater();
 	}
 
 	/**
@@ -120,51 +114,6 @@ class GRClickUp extends GFFeedAddOn {
 		if ( ! class_exists( 'GR_ClickUp_Field_Values' ) ) {
 			require_once GR_CLICKUP_PATH . 'includes/class-gr-clickup-field-values.php';
 		}
-		if ( ! class_exists( 'GR_License_Updater' ) ) {
-			require_once GR_CLICKUP_PATH . 'includes/class-gr-license-updater.php';
-		}
-	}
-
-	/**
-	 * Wire commercial update + license activation against GRR vendor REST.
-	 *
-	 * @return void
-	 */
-	private function init_license_updater() {
-		$this->license_updater = new GR_License_Updater(
-			GR_CLICKUP_LICENSE_API_BASE,
-			(string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ),
-			plugin_basename( GR_CLICKUP_MAIN_FILE ),
-			GR_CLICKUP_VERSION,
-			array( $this, 'get_license_settings_snapshot' )
-		);
-		$this->license_updater->hooks();
-		add_action( 'update_option_gravityformsaddon_gr-clickup_settings', array( $this, 'maybe_remote_activate_license' ), 10, 3 );
-	}
-
-	/**
-	 * Snapshot of add-on settings for the license client (includes license_key).
-	 *
-	 * @return array<string,mixed>
-	 */
-	public function get_license_settings_snapshot() {
-		return $this->get_plugin_settings();
-	}
-
-	/**
-	 * After GF saves plugin settings, register this site on the license server.
-	 *
-	 * @param mixed  $old_value Previous option value.
-	 * @param mixed  $value     New value.
-	 * @param string $option    Option name.
-	 * @return void
-	 */
-	public function maybe_remote_activate_license( $old_value, $value, $option ) {
-		unset( $old_value, $option );
-		if ( ! is_array( $value ) || empty( $value['license_key'] ) || ! $this->license_updater ) {
-			return;
-		}
-		$this->license_updater->activate_remote();
 	}
 
 	/**
@@ -212,7 +161,7 @@ class GRClickUp extends GFFeedAddOn {
 		}
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$wpdb->update( $table, array( 'addon' => $new_slug ), array( 'addon' => $old_slug ), array( '%s' ), array( '%s' ) );
+		$wpdb->update( $table, array( 'addon_slug' => $new_slug ), array( 'addon_slug' => $old_slug ), array( '%s' ), array( '%s' ) );
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 		$wpdb->query(
@@ -305,25 +254,12 @@ class GRClickUp extends GFFeedAddOn {
 			parent::enqueue_scripts( $form, $is_ajax );
 		}
 		if ( wp_script_is( 'gr-clickup-admin', 'enqueued' ) ) {
-			$oauth_markup_refresh = array( 'enabled' => false );
-			if ( ! $this->is_api_token_auth_allowed() && $this->is_clickup_plugin_settings_tab() ) {
-				$oauth_markup_refresh = array(
-					'enabled' => true,
-					'action'  => 'gr_clickup_oauth_actions_markup',
-					'nonce'   => wp_create_nonce( 'gr_clickup_oauth_actions_markup' ),
-				);
-			}
 			wp_localize_script(
 				'gr-clickup-admin',
 				'GRClickUpAjax',
 				array(
-					'ajax_url'             => admin_url( 'admin-ajax.php' ),
-					'nonce'                => wp_create_nonce( 'gr_clickup_nonce' ),
-					'i18n'                 => array(
-						'redirectCopied'     => __( 'Copied!', 'gr-clickup' ),
-						'redirectCopyFailed' => __( 'Could not copy. Select the URL and copy manually.', 'gr-clickup' ),
-					),
-					'oauthMarkupRefresh'   => $oauth_markup_refresh,
+					'ajax_url' => admin_url( 'admin-ajax.php' ),
+					'nonce'    => wp_create_nonce( 'gr_clickup_nonce' ),
 				)
 			);
 		}
@@ -354,7 +290,6 @@ class GRClickUp extends GFFeedAddOn {
 		add_action( 'wp_ajax_gr_clickup_get_lists', array( $this, 'ajax_get_lists' ) );
 		add_action( 'wp_ajax_gr_clickup_get_statuses', array( $this, 'ajax_get_statuses' ) );
 		add_action( 'wp_ajax_gr_clickup_validate_username', array( $this, 'ajax_validate_username' ) );
-		add_action( 'wp_ajax_gr_clickup_oauth_actions_markup', array( $this, 'ajax_oauth_actions_markup' ) );
 	}
 
 	/**
@@ -464,49 +399,47 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
-	 * Inner HTML for OAuth connect / disconnect (injected into #gr-clickup-oauth-actions).
+	 * Connection status with the Connect / Disconnect button.
 	 *
-	 * @param bool $oauth_connected Whether an OAuth access token is stored.
+	 * Used as a callable so it renders after settings are saved and always
+	 * reflects the credentials that were just stored.
+	 *
+	 * @since 1.0.0-beta-6
 	 * @return string
 	 */
-	private function get_oauth_actions_inner_html( $oauth_connected ) {
+	public function render_oauth_actions() {
+		$connected = (string) get_option( GR_ClickUp_API::get_oauth_access_token_option_name(), '' ) !== '';
 		$settings  = $this->get_plugin_settings();
-		$client_id = isset( $settings['oauth_client_id'] ) ? trim( (string) $settings['oauth_client_id'] ) : '';
+		$client_id = is_array( $settings ) && isset( $settings['oauth_client_id'] ) ? trim( (string) $settings['oauth_client_id'] ) : '';
 
-		$html = '';
-
-		if ( $oauth_connected ) {
-			$html .= '<p><strong>' . esc_html__( 'Status: Connected via OAuth', 'gr-clickup' ) . '</strong></p>';
+		if ( $connected ) {
 			$disconnect_url = wp_nonce_url(
 				add_query_arg( 'gr_clickup_disconnect', '1', $this->get_clickup_settings_admin_url() ),
 				'gr_clickup_disconnect',
 				'_gr_clickup_nonce'
 			);
-			$html .= '<p class="gr-clickup-oauth-actions__row"><button type="button" class="button large" onclick="window.location.href=' . wp_json_encode( $disconnect_url ) . '">' . esc_html__( 'Disconnect ClickUp', 'gr-clickup' ) . '</button></p>';
-			return $html;
+
+			return sprintf(
+				'<div class="gr-clickup-oauth-actions"><p class="gr-clickup-oauth-status gr-clickup-oauth-status--connected">%s</p><a class="button large" href="%s">%s</a></div>',
+				esc_html__( 'Connected to ClickUp.', 'gr-clickup' ),
+				esc_url( $disconnect_url ),
+				esc_html__( 'Disconnect from ClickUp', 'gr-clickup' )
+			);
 		}
 
-		$html .= '<p><strong>' . esc_html__( 'Status: Not connected', 'gr-clickup' ) . '</strong></p>';
-
-		if ( $client_id === '' || ! $this->oauth_client_secret_is_stored() ) {
-			$html .= '<p>' . esc_html__( 'Enter your OAuth Client ID and Client Secret below, save settings, then click “Connect to ClickUp”.', 'gr-clickup' ) . '</p>';
-			return $html;
+		if ( '' === $client_id || ! $this->oauth_client_secret_is_stored() ) {
+			return sprintf(
+				'<div class="gr-clickup-oauth-actions"><p class="gr-clickup-oauth-status">%s</p></div>',
+				esc_html__( 'Not connected. Enter your Client ID and Client Secret, then save to continue.', 'gr-clickup' )
+			);
 		}
 
-		$authorize_url = $this->get_oauth_authorize_url( $client_id );
-		$html         .= '<p class="gr-clickup-oauth-actions__row"><button type="button" class="primary button large" onclick="window.location.href=' . wp_json_encode( $authorize_url ) . '">' . esc_html__( 'Connect to ClickUp', 'gr-clickup' ) . '</button></p>';
-
-		return $html;
-	}
-
-	/**
-	 * Full HTML field value including wrapper for AJAX replacement.
-	 *
-	 * @param bool $oauth_connected Whether an OAuth access token is stored.
-	 * @return string
-	 */
-	private function get_oauth_actions_html( $oauth_connected ) {
-		return '<div id="gr-clickup-oauth-actions" class="gr-clickup-oauth-actions">' . $this->get_oauth_actions_inner_html( $oauth_connected ) . '</div>';
+		return sprintf(
+			'<div class="gr-clickup-oauth-actions"><p class="gr-clickup-oauth-status">%s</p><a class="primary button large" href="%s">%s</a></div>',
+			esc_html__( 'Not connected.', 'gr-clickup' ),
+			esc_url( $this->get_oauth_authorize_url( $client_id ) ),
+			esc_html__( 'Connect to ClickUp', 'gr-clickup' )
+		);
 	}
 
 	/**
@@ -516,12 +449,12 @@ class GRClickUp extends GFFeedAddOn {
 	 * @return string
 	 */
 	private function get_oauth_authorize_url( $client_id ) {
-		$redirect_uri = $this->get_clickup_settings_admin_url();
+		// add_query_arg() does not encode values; the redirect URL carries its own query string.
 		return add_query_arg(
 			array(
-				'client_id'     => $client_id,
-				'redirect_uri'  => $redirect_uri,
-				'state'         => wp_create_nonce( 'gr_clickup_oauth' ),
+				'client_id'    => rawurlencode( $client_id ),
+				'redirect_uri' => rawurlencode( $this->get_clickup_settings_admin_url() ),
+				'state'        => rawurlencode( wp_create_nonce( 'gr_clickup_oauth' ) ),
 			),
 			'https://app.clickup.com/api'
 		);
@@ -598,6 +531,13 @@ class GRClickUp extends GFFeedAddOn {
 
 		if ( 'gf_settings' !== $page ) {
 			return;
+		}
+
+		// A provider that appends "?code=…" to a redirect URL that already has a query string
+		// leaves the code glued to the last parameter (subview=gr-clickup?code=…). Recover it.
+		if ( ! isset( $_GET['code'] ) && false !== strpos( $subview, '?code=' ) ) {
+			list( $subview, $glued ) = explode( '?code=', $subview, 2 );
+			$_GET['code']            = $glued;
 		}
 
 		// Disconnect must stay on this add-on tab (link includes subview).
@@ -763,37 +703,31 @@ class GRClickUp extends GFFeedAddOn {
 
 		if ( ! $this->is_api_token_auth_allowed() ) {
 			$clickup_fields[] = array(
-				'title'       => esc_html__( 'ClickUp connection', 'gr-clickup' ),
-				'description' => '<p>' . esc_html__( 'Create an OAuth app in ClickUp (Settings → ClickUp API), use the redirect URL below in your app, then save your Client ID and Secret here and connect.', 'gr-clickup' ) . '</p>',
+				'title'       => esc_html__( 'ClickUp Connection', 'gr-clickup' ),
+				'description' => '<p>' . esc_html__( 'Create an OAuth app in ClickUp and add the redirect URL below to it. Then enter the app\'s Client ID and Client Secret, save, and connect.', 'gr-clickup' ) . '</p>',
 				'fields'      => array(
 					array(
 						'type' => 'html',
 						'name' => 'oauth_redirect_uri',
-						'html' => $this->get_oauth_redirect_block_html( 'gr-clickup-oauth-redirect-oauth', false ),
+						'html' => $this->get_oauth_redirect_field_html(),
 					),
 					array(
-						'type' => 'html',
-						'name' => 'oauth_app_help',
-						'html' => $this->get_oauth_app_help_html(),
+						'name'  => 'oauth_client_id',
+						'label' => esc_html__( 'Client ID', 'gr-clickup' ),
+						'type'  => 'text',
+						'class' => 'large',
 					),
 					array(
-						'name'        => 'oauth_client_id',
-						'label'       => esc_html__( 'OAuth Client ID', 'gr-clickup' ),
-						'type'        => 'text',
-						'class'       => 'large',
-						'description' => esc_html__( 'From your ClickUp OAuth application.', 'gr-clickup' ),
-					),
-					array(
-						'name'        => 'oauth_client_secret',
-						'label'       => esc_html__( 'OAuth Client Secret', 'gr-clickup' ),
-						'type'        => 'text',
-						'class'       => 'large',
-						'description' => esc_html__( 'Leave blank when saving to keep the existing secret.', 'gr-clickup' ),
+						'name'       => 'oauth_client_secret',
+						'label'      => esc_html__( 'Client Secret', 'gr-clickup' ),
+						'type'       => 'text',
+						'input_type' => 'password',
+						'class'      => 'large',
 					),
 					array(
 						'type' => 'html',
 						'name' => 'oauth_actions',
-						'html' => $this->get_oauth_actions_html( $oauth_connected ),
+						'html' => array( $this, 'render_oauth_actions' ),
 					),
 					array(
 						'type'  => 'save',
@@ -809,19 +743,10 @@ class GRClickUp extends GFFeedAddOn {
 				'description' => '<p>' . esc_html__( 'Use your ClickUp personal API token (pk_…). Saving a valid token removes any stored OAuth access token.', 'gr-clickup' ) . '</p>',
 				'fields'      => array(
 					array(
-						'type' => 'html',
-						'name' => 'api_token_help',
-						'html' => $this->get_api_token_help_html(),
-					),
-					array(
-						'type' => 'html',
-						'name' => 'api_token_redirect_uri',
-						'html' => $this->get_oauth_redirect_block_html( 'gr-clickup-oauth-redirect-personal', true ),
-					),
-					array(
 						'name'              => 'api_token',
 						'label'             => esc_html__( 'API Token', 'gr-clickup' ),
 						'type'              => 'text',
+						'input_type'        => 'password',
 						'class'             => 'large gr-clickup-api-token-field',
 						'required'          => false,
 						'feedback_callback' => array( $this, 'validate_api_token' ),
@@ -835,95 +760,64 @@ class GRClickUp extends GFFeedAddOn {
 			);
 		}
 
-		return array_merge(
-			$clickup_fields,
-			array(
-				array(
-					'title'       => esc_html__( 'License & updates', 'gr-clickup' ),
-					'description' => $this->get_license_section_description(),
-					'fields'      => array(
-						array(
-							'name'        => 'license_key',
-							'label'       => esc_html__( 'License key', 'gr-clickup' ),
-							'type'        => 'text',
-							'class'       => 'large',
-							'description' => esc_html__( 'Enter your key after purchase, save settings, and this site will activate automatically.', 'gr-clickup' ),
-						),
-						array(
-							'type'  => 'save',
-							'value' => esc_html__( 'Save Settings', 'gr-clickup' ),
-						),
-					),
-				),
-			)
+		return $clickup_fields;
+	}
+
+	/**
+	 * OAuth redirect URL as a read-only input with a Copy button.
+	 *
+	 * Uses the same component markup as Gravity Forms core (REST API keys, MCP endpoint).
+	 *
+	 * @since 1.0.0-beta-6
+	 * @return string
+	 */
+	private function get_oauth_redirect_field_html() {
+		return sprintf(
+			'<div class="gr-clickup-redirect-field">'
+			. '<div class="gform-input-wrapper gform-input-wrapper--theme-cosmos gform-input-wrapper--input gform-input-wrapper--with-action gform-input-wrapper--border-default">'
+			. '<label for="gr-clickup-oauth-redirect" class="gform-settings-label">%1$s</label>'
+			. '<div class="gform-input__action-wrapper">'
+			. '<div class="gform-input__wrapper">'
+			. '<input class="gform-input gform-typography--size-text-sm gform-input--size-r gform-input--text" id="gr-clickup-oauth-redirect" type="text" value="%2$s" readonly aria-describedby="gr-clickup-oauth-redirect-description" />'
+			. '</div>'
+			. '<button type="button" class="gform-button gform-button--size-r gform-button--white gform-button--width-auto gform-button--icon-leading gform-input__action-button gr-clickup-copy" data-copy-target="#gr-clickup-oauth-redirect" data-copy-label="%3$s" data-copied-label="%4$s">'
+			. '<span class="gform-icon gform-icon--copy gform-button__icon"></span>'
+			. '<span class="gform-button__text gform-button__text--inactive">%5$s</span>'
+			. '</button>'
+			. '</div>'
+			. '</div>'
+			. '<p id="gr-clickup-oauth-redirect-description" class="gform-settings-description">%6$s</p>'
+			. '</div>',
+			esc_html__( 'OAuth Redirect URL', 'gr-clickup' ),
+			esc_attr( $this->get_oauth_redirect_origin() ),
+			esc_attr__( 'Copy', 'gr-clickup' ),
+			esc_attr__( 'Copied!', 'gr-clickup' ),
+			esc_html__( 'Copy', 'gr-clickup' ),
+			esc_html__( 'Add this as the redirect URL in your ClickUp OAuth app. ClickUp only keeps the domain, so the site address is all it needs.', 'gr-clickup' )
 		);
 	}
 
 	/**
+	 * Scheme and host of this site's admin, which is what ClickUp stores as an app's redirect URL.
+	 *
+	 * ClickUp trims any path and query string from the redirect URL saved on an OAuth app and
+	 * matches on the domain; the full return URL is sent with the authorization request.
+	 *
+	 * @since 1.0.0-beta-6
 	 * @return string
 	 */
-	private function get_license_section_description() {
-		$base = GR_CLICKUP_LICENSE_API_BASE;
-		if ( $base ) {
-			return '<p>' . esc_html__( 'Updates are delivered from your vendor site when your license is active.', 'gr-clickup' ) . '</p>'
-				. '<p>' . esc_html__( 'On the vendor server, register this product with slug', 'gr-clickup' ) . ' <code>' . esc_html( (string) apply_filters( 'gr_clickup_license_product_slug', GR_CLICKUP_PRODUCT_SLUG ) ) . '</code> '
-				. esc_html__( 'and release asset filename', 'gr-clickup' ) . ' <code>gravityforms-clickup.zip</code> '
-				. esc_html__( '(built by GitHub Actions when you publish a release).', 'gr-clickup' ) . '</p>';
+	private function get_oauth_redirect_origin() {
+		$parts = wp_parse_url( admin_url() );
+		if ( empty( $parts['host'] ) ) {
+			return admin_url();
 		}
-		return '<p>' . esc_html__( 'Define GR_CLICKUP_LICENSE_API_BASE in wp-config.php (vendor REST base URL, e.g. https://example.com/wp-json/grr/v1) to enable updates.', 'gr-clickup' ) . '</p>'
-			. '<p>' . esc_html__( 'Releases must attach gravityforms-clickup.zip via .github/workflows/release-plugin.yml so the vendor webhook can ingest updates.', 'gr-clickup' ) . '</p>';
-	}
 
-	/**
-	 * @return string
-	 */
-	private function get_api_token_help_html() {
-		ob_start();
-		include GR_CLICKUP_PATH . 'includes/api-token-help.php';
-		return ob_get_clean();
-	}
+		$origin = ( isset( $parts['scheme'] ) ? $parts['scheme'] : 'https' ) . '://' . $parts['host'];
+		if ( ! empty( $parts['port'] ) ) {
+			$origin .= ':' . $parts['port'];
+		}
 
-	/**
-	 * OAuth app setup instructions (OAuth section only).
-	 *
-	 * @return string
-	 */
-	private function get_oauth_app_help_html() {
-		ob_start();
-		include GR_CLICKUP_PATH . 'includes/oauth-app-help.php';
-		return ob_get_clean();
-	}
-
-	/**
-	 * Read-only redirect URL + copy control (not embedded in instruction lists).
-	 *
-	 * @param string $input_id Unique HTML id for the readonly input.
-	 * @param bool   $personal_token_section True when this block sits on the personal-token settings view.
-	 * @return string
-	 */
-	private function get_oauth_redirect_block_html( $input_id, $personal_token_section = false ) {
-		$url      = $this->get_clickup_settings_admin_url();
-		$id       = preg_replace( '/[^a-zA-Z0-9_-]/', '', $input_id );
-		$id       = $id !== '' ? $id : 'gr-clickup-oauth-redirect';
-		$target   = '#' . $id;
-		$url_attr = esc_attr( $url );
-
-		$description = $personal_token_section
-			? __( 'Optional — only if you also create a ClickUp OAuth app. Use this exact URL as the app redirect URL.', 'gr-clickup' )
-			: __( 'Use this exact URL as the redirect URL in your ClickUp OAuth app.', 'gr-clickup' );
-
-		ob_start();
-		?>
-		<div class="gr-clickup-redirect-block">
-			<p class="gr-clickup-redirect-block__label"><strong><?php esc_html_e( 'OAuth redirect URL', 'gr-clickup' ); ?></strong></p>
-			<p class="description"><?php echo esc_html( $description ); ?></p>
-			<div class="gr-clickup-redirect-row">
-				<input type="text" readonly="readonly" class="large-text gr-clickup-redirect-input" id="<?php echo esc_attr( $id ); ?>" value="<?php echo $url_attr; ?>" />
-				<button type="button" class="button large gr-clickup-copy-redirect" data-copy-target="<?php echo esc_attr( $target ); ?>"><?php esc_html_e( 'Copy', 'gr-clickup' ); ?></button>
-			</div>
-		</div>
-		<?php
-		return ob_get_clean();
+		return $origin;
 	}
 
 	/**
@@ -975,9 +869,6 @@ class GRClickUp extends GFFeedAddOn {
 	 * @return void
 	 */
 	public function uninstall( $force = false ) {
-		if ( $this->license_updater && $this->license_updater->is_configured() ) {
-			$this->license_updater->deactivate_remote();
-		}
 		parent::uninstall( $force );
 		delete_option( 'gr_clickup_api_token' );
 		delete_option( GR_ClickUp_API::get_oauth_access_token_option_name() );
@@ -2280,24 +2171,6 @@ class GRClickUp extends GFFeedAddOn {
 			array(
 				'statuses'       => $statuses,
 				'current_status' => $current_status,
-			)
-		);
-	}
-
-	/**
-	 * Refresh OAuth status / Connect markup after plugin settings save (AJAX).
-	 *
-	 * @return void
-	 */
-	public function ajax_oauth_actions_markup() {
-		check_ajax_referer( 'gr_clickup_oauth_actions_markup', 'nonce' );
-		if ( ! $this->current_user_can_clickup_admin() ) {
-			wp_send_json_error( array( 'message' => 'Insufficient permissions' ) );
-		}
-		$oauth_connected = (string) get_option( GR_ClickUp_API::get_oauth_access_token_option_name(), '' ) !== '';
-		wp_send_json_success(
-			array(
-				'html' => $this->get_oauth_actions_inner_html( $oauth_connected ),
 			)
 		);
 	}

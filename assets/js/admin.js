@@ -14,21 +14,7 @@
 		},
 
 		bindEvents: function() {
-			$(document).on('click', '.gr-clickup-copy-redirect', this.copyRedirectUrl);
-
-			$(document).ajaxComplete(function(event, xhr, settings) {
-				GRClickUpAdmin.maybeRefreshOAuthAfterAjax(xhr, settings);
-			});
-
-			$(document).on('click', '#gform-settings [type="submit"], #gform-settings button[type="submit"], .gform-settings__footer [type="submit"], .gform-settings__footer button[type="submit"], button.gform-settings__save-button', function() {
-				var cfg = typeof GRClickUpAjax !== 'undefined' ? GRClickUpAjax.oauthMarkupRefresh : null;
-				if (!cfg || !cfg.enabled) {
-					return;
-				}
-				setTimeout(function() {
-					GRClickUpAdmin.refreshOAuthMarkup();
-				}, 900);
-			});
+			$(document).on('click', '.gr-clickup-copy', this.copyToClipboard);
 
 			$(document).on('change', '#workspace_id', this.handleWorkspaceChange);
 			$(document).on('change', '#space_id', this.handleSpaceChange);
@@ -333,98 +319,41 @@
 			$field.siblings('.clickup-validation-message').remove();
 		},
 
-		maybeRefreshOAuthAfterAjax: function(xhr, settings) {
-			var cfg = typeof GRClickUpAjax !== 'undefined' ? GRClickUpAjax.oauthMarkupRefresh : null;
-			if (!cfg || !cfg.enabled) {
-				return;
-			}
-			if (!xhr || xhr.status < 200 || xhr.status >= 300) {
-				return;
-			}
-			var data = settings && settings.data;
-			if (typeof data !== 'string') {
-				return;
-			}
-			if (data.indexOf('action=') === -1) {
-				return;
-			}
-			var savePlugin = /\baction=gf_(save|submit)[a-z0-9_]*plugin/i.test(data) ||
-				/\baction=gf_save_plugin_settings\b/i.test(data) ||
-				/\baction=gf_submit_plugin_settings\b/i.test(data);
-			if (!savePlugin && data.indexOf('gf_save_plugin') === -1) {
-				return;
-			}
-			var json = xhr.responseJSON;
-			if (json && json.success === false) {
-				return;
-			}
-			this.refreshOAuthMarkup();
-		},
-
-		refreshOAuthMarkup: function() {
-			var cfg = typeof GRClickUpAjax !== 'undefined' ? GRClickUpAjax.oauthMarkupRefresh : null;
-			if (!cfg || !cfg.enabled) {
-				return;
-			}
-			var $wrap = $('#gr-clickup-oauth-actions');
-			if (!$wrap.length) {
-				return;
-			}
-			$.post(GRClickUpAjax.ajax_url, {
-				action: cfg.action,
-				nonce: cfg.nonce
-			}).done(function(res) {
-				if (res && res.success && res.data && typeof res.data.html === 'string') {
-					$wrap.html(res.data.html);
-				}
-			});
-		},
-
-		copyRedirectUrl: function(e) {
+		copyToClipboard: function(e) {
 			e.preventDefault();
 			var $btn = $(this);
-			var sel = $btn.data('copy-target');
-			var $input = sel ? $(sel) : $();
+			var $input = $($btn.data('copy-target'));
 			if (!$input.length) {
 				return;
 			}
 			var text = String($input.val() || '');
-			var origLabel = $btn.text();
-			var i18n = (typeof GRClickUpAjax !== 'undefined' && GRClickUpAjax.i18n) ? GRClickUpAjax.i18n : {};
-			var copiedMsg = i18n.redirectCopied || 'Copied!';
-			var failMsg = i18n.redirectCopyFailed || 'Could not copy. Select the URL and copy manually.';
+			var $label = $btn.find('.gform-button__text');
+			var copyLabel = $btn.data('copy-label') || 'Copy';
+			var copiedLabel = $btn.data('copied-label') || 'Copied!';
 
-			var restoreLabel = function() {
+			var done = function() {
+				$label.text(copiedLabel);
 				setTimeout(function() {
-					$btn.text(origLabel);
+					$label.text(copyLabel);
 				}, 2000);
 			};
 
-			var setFeedback = function(ok) {
-				$btn.text(ok ? copiedMsg : failMsg);
-				restoreLabel();
-			};
-
-			var fallbackCopy = function() {
+			var fallback = function() {
+				$input.trigger('focus');
+				$input[0].select();
 				try {
-					$input.trigger('focus');
-					$input[0].select();
-					$input[0].setSelectionRange(0, text.length);
-					var ok = document.execCommand('copy');
-					setFeedback(ok);
+					if (document.execCommand('copy')) {
+						done();
+					}
 				} catch (err) {
-					setFeedback(false);
+					// Leave the URL selected so it can be copied by hand.
 				}
 			};
 
 			if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-				navigator.clipboard.writeText(text).then(function() {
-					setFeedback(true);
-				}).catch(function() {
-					fallbackCopy();
-				});
+				navigator.clipboard.writeText(text).then(done).catch(fallback);
 			} else {
-				fallbackCopy();
+				fallback();
 			}
 		}
 	};

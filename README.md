@@ -44,14 +44,23 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 
 ## Configuration
 
-1. Go to **Forms → Settings → ClickUp**
-2. In ClickUp, open **Settings → Apps** and create an OAuth app
-3. Set the app’s redirect URL to the **exact** URL shown on the add-on settings screen (HTTPS recommended)
-4. Paste the **Client ID** and **Client Secret** into the add-on, **Save Settings**, then click **Connect to ClickUp** and approve access
+### Connecting to ClickUp
+
+1. In WordPress, go to **Forms → Settings → ClickUp** and copy the **OAuth Redirect URL**
+2. Log in to ClickUp and click your avatar in the upper-right corner
+3. Select **Settings**, then **ClickUp API** in the sidebar (shown as **Apps** in some workspaces)
+4. Click **Create an App** and give the app a name
+5. Paste the redirect URL and click **Create App**. ClickUp only keeps the domain, so the site address is all it needs
+6. Copy the **Client ID** and **Client Secret** into the add-on settings and click **Save Settings**
+7. Click **Connect to ClickUp**, select your Workspace, and click **Connect Workspace**
+
+The settings screen then shows "Connected to ClickUp". Use **Disconnect from ClickUp** to remove the connection.
+
+More detail: [ClickUp API authentication](https://developer.clickup.com/docs/authentication)
 
 ### Personal API token (developers)
 
-The settings UI is **OAuth-only** by default. To show the legacy personal token field (`pk_…`), add:
+The settings screen uses OAuth by default. To use a personal token (`pk_…`) instead, add:
 
 ```php
 add_filter( 'gr_clickup_allow_api_token_auth', '__return_true' );
@@ -59,10 +68,12 @@ add_filter( 'gr_clickup_allow_api_token_auth', '__return_true' );
 
 to a small must-use plugin or a site-specific code snippet. Saving a valid personal token removes the stored OAuth access token; completing the OAuth flow removes the stored personal token.
 
-### Getting a personal API token (optional)
+To get a token:
 
-1. ClickUp → **Settings → Apps**
-2. Under **API Token**, generate or copy your token
+1. Log in to ClickUp and click your avatar in the upper-right corner
+2. Select **Settings**, then **ClickUp API** in the sidebar
+3. Under **API Token**, click **Generate** (or **Regenerate**), then **Copy**
+4. Paste it into the **API Token** field in the add-on settings and click **Save Settings**
 
 ## Usage
 
@@ -134,6 +145,17 @@ With Gravity Flow active, a **ClickUp** step type is available in the workflow e
 For support, please create an issue in the GitHub repository or contact us through our support channels.
 
 ## Changelog
+
+### 1.0.0-beta-6
+
+- Fixed the Connect to ClickUp and Disconnect buttons, which did nothing when clicked
+- Fixed the Connect button not appearing after saving the Client ID and Secret until the page was reloaded
+- Fixed the return URL sent to ClickUp so the add-on's settings tab is kept after authorizing
+- Fixed the one-time migration of feeds from the old `gf-clickup` slug
+- Updated the Client Secret and API Token fields to be masked
+- Updated the OAuth Redirect URL to the standard Gravity Forms read-only field with a Copy button; it now shows the site address, which is what ClickUp stores
+- Removed the setup instructions from the settings screen (now in this README)
+- Removed the License & updates section and the license/update client
 
 ### 1.0.0-beta-5
 
