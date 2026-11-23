@@ -152,6 +152,8 @@ For support, please create an issue in the GitHub repository or contact us throu
 - Fixed the Connect button not appearing after saving the Client ID and Secret until the page was reloaded
 - Fixed the return URL sent to ClickUp so the add-on's settings tab is kept after authorizing
 - Fixed the one-time migration of feeds from the old `gf-clickup` slug
+- Fixed links from merge tags such as `{entry_url}` arriving in ClickUp with `&#038;` in them
+- Updated custom field error notes to name the field
 - Updated the Client Secret and API Token fields to be masked
 - Updated the OAuth Redirect URL to the standard Gravity Forms read-only field with a Copy button; it now shows the site address, which is what ClickUp stores
 - Removed the setup instructions from the settings screen (now in this README)

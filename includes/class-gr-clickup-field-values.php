@@ -70,7 +70,8 @@ class GR_ClickUp_Field_Values {
 		if ( is_array( $raw ) ) {
 			$raw = implode( ', ', array_filter( array_map( 'strval', $raw ), 'strlen' ) );
 		}
-		$raw = trim( (string) $raw );
+		// Merge tags such as {entry_url} come back HTML-escaped (&#038;); ClickUp wants the plain value.
+		$raw = trim( html_entity_decode( (string) $raw, ENT_QUOTES, 'UTF-8' ) );
 
 		if ( '' === $raw ) {
 			return null;

@@ -1214,7 +1214,8 @@ class GRClickUp extends GFFeedAddOn {
 		}
 
 		$content = GFCommon::replace_variables( $content, $form, $entry, false, false, false, 'text' );
-		$content = sanitize_textarea_field( $content );
+		// URL merge tags come back HTML-escaped (&#038;); ClickUp receives plain text.
+		$content = sanitize_textarea_field( html_entity_decode( $content, ENT_QUOTES, 'UTF-8' ) );
 
 		if ( 'task' === $content_type ) {
 			return $this->process_task_feed( $feed, $entry, $form, $content );
@@ -1322,6 +1323,7 @@ class GRClickUp extends GFFeedAddOn {
 		if ( ! empty( $custom['values'] ) ) {
 			$task_data['custom_fields'] = array();
 			foreach ( $custom['values'] as $field_id => $prepared ) {
+				unset( $prepared['name'] );
 				$task_data['custom_fields'][] = array_merge( array( 'id' => $field_id ), $prepared );
 			}
 		}
@@ -1719,6 +1721,8 @@ class GRClickUp extends GFFeedAddOn {
 				continue;
 			}
 
+			// Kept for error messages; stripped before the value is sent.
+			$prepared['name']              = isset( $by_id[ $field_id ]['name'] ) ? (string) $by_id[ $field_id ]['name'] : '';
 			$result['values'][ $field_id ] = $prepared;
 		}
 
@@ -1745,7 +1749,8 @@ class GRClickUp extends GFFeedAddOn {
 			);
 
 			if ( is_wp_error( $response ) ) {
-				$errors[] = sprintf( '%s: %s', $field_id, $response->get_error_message() );
+				$label    = isset( $prepared['name'] ) && '' !== $prepared['name'] ? $prepared['name'] : $field_id;
+				$errors[] = sprintf( '%s: %s', $label, $response->get_error_message() );
 			}
 		}
 
