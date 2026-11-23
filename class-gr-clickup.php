@@ -1167,6 +1167,11 @@ class GRClickUp extends GFFeedAddOn {
 			$fields[] = $attachments_section;
 		}
 
+		$matching_section = $this->get_matching_section( $list_id, $status_choices );
+		if ( $matching_section ) {
+			$fields[] = $matching_section;
+		}
+
 		$fields[] = array(
 			'title'       => esc_html__( 'Feed Conditions', 'gr-clickup' ),
 			'description' => esc_html__( 'Configure when this feed should be processed.', 'gr-clickup' ),
@@ -1325,10 +1330,16 @@ class GRClickUp extends GFFeedAddOn {
 		}
 
 		$custom = $this->prepare_feed_custom_fields( $feed, $entry, $form, $list_id );
+
+		$existing = $this->find_matching_task( $feed, $list_id, $custom );
+		if ( $existing ) {
+			return $this->merge_into_existing_task( $existing, $feed, $entry, $form, $custom, $content );
+		}
+
 		if ( ! empty( $custom['values'] ) ) {
 			$task_data['custom_fields'] = array();
 			foreach ( $custom['values'] as $field_id => $prepared ) {
-				unset( $prepared['name'] );
+				unset( $prepared['name'], $prepared['type'] );
 				$task_data['custom_fields'][] = array_merge( array( 'id' => $field_id ), $prepared );
 			}
 		}
@@ -1584,6 +1595,258 @@ class GRClickUp extends GFFeedAddOn {
 				),
 			),
 		);
+	}
+
+	/**
+	 * Feed settings section: add to an existing task instead of creating a duplicate.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $list_id        Selected list ID.
+	 * @param array  $status_choices Status choices for the list.
+	 * @return array|null
+	 */
+	private function get_matching_section( $list_id, $status_choices ) {
+		if ( empty( $list_id ) ) {
+			return null;
+		}
+
+		$definitions = $this->api->get_list_custom_fields( $list_id );
+		$choices     = array(
+			array(
+				'label' => esc_html__( 'Always create a new task', 'gr-clickup' ),
+				'value' => '',
+			),
+		);
+
+		if ( is_array( $definitions ) ) {
+			foreach ( $definitions as $definition ) {
+				if ( empty( $definition['id'] ) || ! in_array( rgar( $definition, 'type' ), array( 'email', 'short_text', 'phone', 'url', 'number' ), true ) ) {
+					continue;
+				}
+				$choices[] = array(
+					'label' => sprintf(
+						/* translators: %s: custom field name */
+						esc_html__( 'Match on %s', 'gr-clickup' ),
+						$definition['name']
+					),
+					'value' => $definition['id'],
+				);
+			}
+		}
+
+		if ( count( $choices ) < 2 ) {
+			return null;
+		}
+
+		$status = is_array( $status_choices ) ? $status_choices : array();
+		if ( ! empty( $status ) && '' === (string) rgar( $status[0], 'value' ) ) {
+			$status[0]['label'] = esc_html__( 'Leave the status as it is', 'gr-clickup' );
+		}
+
+		return array(
+			'title'       => esc_html__( 'Existing Tasks', 'gr-clickup' ),
+			'description' => esc_html__( 'Keep one task per person or record. When a task in this list already has the same value, the submission is added to it as a comment, empty custom fields are filled in, and label fields gain the new options. Values already on the task are not overwritten.', 'gr-clickup' ),
+			'dependency'  => array(
+				'field'  => 'content_type',
+				'values' => array( 'task' ),
+			),
+			'fields'      => array(
+				array(
+					'name'    => 'match_field',
+					'label'   => esc_html__( 'If a Task Already Exists', 'gr-clickup' ),
+					'type'    => 'select',
+					'class'   => 'medium',
+					'choices' => $choices,
+					'tooltip' => sprintf(
+						'<h6>%s</h6>%s',
+						esc_html__( 'If a Task Already Exists', 'gr-clickup' ),
+						esc_html__( 'Choose the custom field that identifies a record, such as Email. That field must also be mapped in Custom Fields above.', 'gr-clickup' )
+					),
+				),
+				array(
+					'name'       => 'match_status',
+					'label'      => esc_html__( 'Status When Matched', 'gr-clickup' ),
+					'type'       => 'select',
+					'class'      => 'medium',
+					'choices'    => $status,
+					'tooltip'    => sprintf(
+						'<h6>%s</h6>%s',
+						esc_html__( 'Status When Matched', 'gr-clickup' ),
+						esc_html__( 'Optionally move the existing task to a status when a new submission is added to it.', 'gr-clickup' )
+					),
+					'dependency' => array(
+						'live'   => true,
+						'fields' => array(
+							array(
+								'field'  => 'content_type',
+								'values' => array( 'task' ),
+							),
+							array(
+								'field'  => 'match_field',
+								'values' => array( '_notempty_' ),
+							),
+						),
+					),
+				),
+			),
+		);
+	}
+
+	/**
+	 * Look for a task in the list that already holds this submission's match value.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param array  $feed    Feed.
+	 * @param string $list_id List ID.
+	 * @param array  $custom  Prepared custom fields from prepare_feed_custom_fields().
+	 * @return array|null The matching task, or null.
+	 */
+	private function find_matching_task( $feed, $list_id, $custom ) {
+		$match_field = isset( $feed['meta']['match_field'] ) ? (string) $feed['meta']['match_field'] : '';
+		if ( '' === $match_field || empty( $custom['values'][ $match_field ] ) ) {
+			return null;
+		}
+
+		$prepared = $custom['values'][ $match_field ];
+		$needle   = $this->normalize_match_value( $prepared['value'], rgar( $prepared, 'type' ) );
+		if ( '' === $needle ) {
+			return null;
+		}
+
+		$tasks = $this->api->find_tasks_by_custom_field( $list_id, $match_field, $prepared['value'] );
+		if ( is_wp_error( $tasks ) ) {
+			$this->log_error( __METHOD__ . '(): Could not search for an existing task - ' . $tasks->get_error_message() );
+			return null;
+		}
+
+		$matches = array();
+		foreach ( $tasks as $task ) {
+			foreach ( (array) rgar( $task, 'custom_fields' ) as $field ) {
+				if ( rgar( $field, 'id' ) === $match_field && isset( $field['value'] ) && $this->normalize_match_value( $field['value'], rgar( $prepared, 'type' ) ) === $needle ) {
+					$matches[] = $task;
+				}
+			}
+		}
+
+		if ( empty( $matches ) ) {
+			return null;
+		}
+
+		// Oldest task wins, so repeat submissions always land on the original record.
+		usort(
+			$matches,
+			function ( $a, $b ) {
+				return (float) rgar( $a, 'date_created' ) <=> (float) rgar( $b, 'date_created' );
+			}
+		);
+
+		return $matches[0];
+	}
+
+	/**
+	 * Normalize a value for matching: case and spacing for text, digits for phone numbers.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param mixed  $value Value.
+	 * @param string $type  ClickUp custom field type.
+	 * @return string
+	 */
+	private function normalize_match_value( $value, $type ) {
+		if ( ! is_scalar( $value ) ) {
+			return '';
+		}
+		$value = trim( (string) $value );
+
+		return 'phone' === $type ? preg_replace( '/\D+/', '', $value ) : strtolower( $value );
+	}
+
+	/**
+	 * Add a submission to a task that already exists instead of creating another.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param array  $task    Existing task from ClickUp.
+	 * @param array  $feed    Feed.
+	 * @param array  $entry   Entry.
+	 * @param array  $form    Form.
+	 * @param array  $custom  Prepared custom fields.
+	 * @param string $content Processed feed content.
+	 * @return array Entry.
+	 */
+	private function merge_into_existing_task( $task, $feed, $entry, $form, $custom, $content ) {
+		$task_id  = sanitize_text_field( $task['id'] );
+		$task_url = ! empty( $task['url'] ) ? esc_url_raw( $task['url'] ) : 'https://app.clickup.com/t/' . $task_id;
+
+		$current = array();
+		foreach ( (array) rgar( $task, 'custom_fields' ) as $field ) {
+			if ( isset( $field['id'] ) && array_key_exists( 'value', $field ) ) {
+				$current[ $field['id'] ] = $field['value'];
+			}
+		}
+
+		// Fill empty fields, grow label fields, leave everything else alone.
+		$to_set = array();
+		foreach ( $custom['values'] as $field_id => $prepared ) {
+			$existing = isset( $current[ $field_id ] ) ? $current[ $field_id ] : null;
+			$is_empty = null === $existing || '' === $existing || array() === $existing;
+
+			if ( 'labels' === rgar( $prepared, 'type' ) ) {
+				$have   = is_array( $existing ) ? array_map( 'strval', $existing ) : array();
+				$merged = array_values( array_unique( array_merge( $have, array_map( 'strval', (array) $prepared['value'] ) ) ) );
+				if ( count( $merged ) > count( $have ) ) {
+					$prepared['value']   = $merged;
+					$to_set[ $field_id ] = $prepared;
+				}
+			} elseif ( $is_empty ) {
+				$to_set[ $field_id ] = $prepared;
+			}
+		}
+
+		$errors = array_merge( $custom['errors'], $this->set_task_custom_fields( $task_id, $to_set ) );
+
+		$comment = sprintf(
+			/* translators: %s: form title */
+			__( 'New submission: %s', 'gr-clickup' ),
+			wp_strip_all_tags( (string) rgar( $form, 'title' ) )
+		) . "\n\n" . $content;
+
+		$commented = $this->api->add_task_comment( $task_id, $comment );
+		if ( is_wp_error( $commented ) ) {
+			$errors[] = sprintf( 'comment: %s', $commented->get_error_message() );
+		}
+
+		$status = isset( $feed['meta']['match_status'] ) ? sanitize_text_field( $feed['meta']['match_status'] ) : '';
+		if ( '' !== $status ) {
+			$updated = $this->api->update_task( $task_id, array( 'status' => $status ) );
+			if ( is_wp_error( $updated ) ) {
+				$errors[] = sprintf( 'status: %s', $updated->get_error_message() );
+			}
+		}
+
+		gform_update_meta( $entry['id'], 'gr_clickup_task_id', $task_id, $form['id'] );
+		gform_update_meta( $entry['id'], 'gr_clickup_task_url', $task_url, $form['id'] );
+		gform_update_meta( $entry['id'], 'gr_clickup_task_id_' . $feed['id'], $task_id, $form['id'] );
+		$entry['gr_clickup_task_id']  = $task_id;
+		$entry['gr_clickup_task_url'] = $task_url;
+
+		$this->attach_feed_files( $task_id, $feed, $entry, $form );
+
+		if ( ! empty( $errors ) ) {
+			$this->add_custom_field_errors_note( $errors, $feed, $entry, $form );
+		}
+
+		GFAPI::add_note(
+			$entry['id'],
+			0,
+			sprintf( 'ClickUp (%s ID: %d)', $feed['meta']['feed_name'], $feed['id'] ),
+			sprintf(
+				/* translators: %s: task URL */
+				esc_html__( 'Added to the existing ClickUp task instead of creating a new one. Task URL: %s', 'gr-clickup' ),
+				$task_url
+			),
+			'success'
+		);
+
+		return $entry;
 	}
 
 	/**
@@ -1975,6 +2238,7 @@ class GRClickUp extends GFFeedAddOn {
 
 			// Kept for error messages; stripped before the value is sent.
 			$prepared['name']              = isset( $by_id[ $field_id ]['name'] ) ? (string) $by_id[ $field_id ]['name'] : '';
+			$prepared['type']              = isset( $by_id[ $field_id ]['type'] ) ? (string) $by_id[ $field_id ]['type'] : '';
 			$result['values'][ $field_id ] = $prepared;
 		}
 

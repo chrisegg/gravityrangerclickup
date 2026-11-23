@@ -849,6 +849,96 @@ class GR_ClickUp_API {
 	}
 
 	/**
+	 * Find tasks in a list whose custom field holds a value.
+	 *
+	 * ClickUp's filter is used to narrow the search; the caller should still compare
+	 * the returned values, because the filter matches loosely on some field types.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $list_id  List ID.
+	 * @param string $field_id Custom field ID.
+	 * @param string $value    Value to look for.
+	 * @return array|WP_Error Tasks (each with its custom_fields) or error.
+	 */
+	public function find_tasks_by_custom_field( $list_id, $field_id, $value ) {
+		$list_id  = $this->sanitize_id( $list_id );
+		$field_id = $this->sanitize_id( $field_id );
+		if ( '' === $list_id || '' === $field_id || '' === (string) $value ) {
+			return new WP_Error( 'missing_parameters', 'List ID, custom field ID and value are required' );
+		}
+
+		$auth = $this->resolve_auth_for_request();
+		if ( '' === $auth['secret'] ) {
+			return new WP_Error( 'no_token', 'No ClickUp credentials configured' );
+		}
+
+		$filter = wp_json_encode(
+			array(
+				array(
+					'field_id' => $field_id,
+					'operator' => '=',
+					'value'    => (string) $value,
+				),
+			)
+		);
+
+		// Built here rather than through request(), which strips the characters a JSON filter needs.
+		$url = 'https://api.clickup.com/api/v2/list/' . $list_id . '/task?include_closed=true&subtasks=false&custom_fields=' . rawurlencode( $filter );
+
+		$response = wp_remote_get(
+			$url,
+			array(
+				'timeout' => 30,
+				'headers' => array( 'Authorization' => $auth['authorization'] ),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( $code < 200 || $code >= 300 ) {
+			$message = is_array( $data ) && isset( $data['err'] ) ? $data['err'] : 'Task search failed (HTTP ' . $code . ')';
+			return new WP_Error( 'clickup_api_error', $message );
+		}
+
+		return isset( $data['tasks'] ) && is_array( $data['tasks'] ) ? $data['tasks'] : array();
+	}
+
+	/**
+	 * Add a comment to a task.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $task_id    Task ID.
+	 * @param string $text       Comment text.
+	 * @param bool   $notify_all Whether ClickUp should notify everyone on the task.
+	 * @return array|WP_Error Response or error.
+	 */
+	public function add_task_comment( $task_id, $text, $notify_all = true ) {
+		$task_id = $this->sanitize_id( $task_id );
+		$text    = trim( (string) $text );
+		if ( '' === $task_id || '' === $text ) {
+			return new WP_Error( 'missing_parameters', 'Task ID and comment text are required' );
+		}
+
+		return $this->request(
+			"task/{$task_id}/comment",
+			array(
+				'method' => 'POST',
+				'body'   => wp_json_encode(
+					array(
+						'comment_text' => $text,
+						'notify_all'   => (bool) $notify_all,
+					)
+				),
+			)
+		);
+	}
+
+	/**
 	 * Reduce an ID to the characters ClickUp uses in task and field IDs.
 	 *
 	 * @since 1.0.0-beta-5

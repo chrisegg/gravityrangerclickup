@@ -121,6 +121,19 @@ When a task is created, its ID and URL are saved to the entry and are available 
 
 Use feed conditional logic to control when an update feed runs, or run it from a workflow step (below).
 
+### One task per person
+
+By default every submission creates a new task. To keep one task per person (or per record), open the feed's **Existing Tasks** section and choose the custom field that identifies them, such as Email. That field must also be mapped under Custom Fields.
+
+When a task in the list already has the same value:
+
+- the submission is added to that task as a comment ("New submission: form name" followed by the feed's content)
+- custom fields that are empty on the task are filled in; values already there are not overwritten
+- label fields gain the new options, so a labels field can record every form a person has submitted
+- the task can optionally be moved to a status you choose
+
+Matching ignores letter case, and compares phone numbers by their digits. If more than one task matches, the oldest is used.
+
 ### Attachments
 
 Task feeds (create and update) can send files to the task. In the feed's **Attachments** section, tick any file upload field on the form. With the Gravity Flow PDF extension active you can also tick the PDF generated for the entry; run the feed from a workflow step placed after the PDF step so the file exists.
@@ -168,6 +181,7 @@ For support, please create an issue in the GitHub repository or contact us throu
 - Updated custom field error notes to name the field
 - Added an Attachments section to task feeds: send file uploads and the entry's Gravity Flow PDF to the ClickUp task
 - Added "The task created from a related entry" as an Update Task target, for child forms that store a parent entry ID
+- Added an Existing Tasks option to Create Task feeds: match on a custom field (e.g. Email) and add repeat submissions to the same task as a comment, filling empty fields and merging labels
 - Updated the Client Secret and API Token fields to be masked
 - Updated the OAuth Redirect URL to the standard Gravity Forms read-only field with a Copy button; it now shows the site address, which is what ClickUp stores
 - Removed the setup instructions from the settings screen (now in this README)

@@ -98,6 +98,7 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 * Updated custom field error notes to name the field.
 * Added an Attachments section to task feeds: send file uploads and the entry's Gravity Flow PDF to the ClickUp task.
 * Added "The task created from a related entry" as an Update Task target, for child forms that store a parent entry ID.
+* Added an Existing Tasks option to Create Task feeds: match on a custom field (e.g. Email) and add repeat submissions to the same task as a comment.
 * Updated the Client Secret and API Token fields to be masked.
 * Updated the OAuth Redirect URL field to the standard read-only field with a Copy button.
 * Removed the setup instructions from the settings screen (see the readme).
