@@ -1162,6 +1162,11 @@ class GRClickUp extends GFFeedAddOn {
 			$fields[] = $custom_fields_section;
 		}
 
+		$attachments_section = $this->get_attachments_section();
+		if ( $attachments_section ) {
+			$fields[] = $attachments_section;
+		}
+
 		$fields[] = array(
 			'title'       => esc_html__( 'Feed Conditions', 'gr-clickup' ),
 			'description' => esc_html__( 'Configure when this feed should be processed.', 'gr-clickup' ),
@@ -1372,6 +1377,8 @@ class GRClickUp extends GFFeedAddOn {
 			if ( $set_one_by_one ) {
 				$custom['errors'] = array_merge( $custom['errors'], $this->set_task_custom_fields( $task_id, $custom['values'] ) );
 			}
+
+			$this->attach_feed_files( $task_id, $feed, $entry, $form );
 		}
 
 		if ( ! empty( $custom['errors'] ) ) {
@@ -1510,6 +1517,10 @@ class GRClickUp extends GFFeedAddOn {
 						'value' => 'entry',
 					),
 					array(
+						'label' => esc_html__( 'The task created from a related entry', 'gr-clickup' ),
+						'value' => 'related',
+					),
+					array(
 						'label' => esc_html__( 'A task ID from a field or merge tag', 'gr-clickup' ),
 						'value' => 'custom',
 					),
@@ -1517,7 +1528,7 @@ class GRClickUp extends GFFeedAddOn {
 				'tooltip'       => sprintf(
 					'<h6>%s</h6>%s',
 					esc_html__( 'Task to Update', 'gr-clickup' ),
-					esc_html__( 'By default the feed updates the task a Create Task feed made for this same entry. Choose the second option to update any other task by its ID.', 'gr-clickup' )
+					esc_html__( 'By default the feed updates the task a Create Task feed made for this same entry. Choose a related entry when the task was created from another form\'s entry whose ID is stored on this one (for example a parent application). Or update any task by its ID.', 'gr-clickup' )
 				),
 				'dependency'    => array(
 					'field'  => 'content_type',
@@ -1548,7 +1559,224 @@ class GRClickUp extends GFFeedAddOn {
 					),
 				),
 			),
+			array(
+				'name'       => 'related_entry_id',
+				'label'      => esc_html__( 'Related Entry ID', 'gr-clickup' ),
+				'type'       => 'text',
+				'class'      => 'medium merge-tag-support mt-position-right',
+				'tooltip'    => sprintf(
+					'<h6>%s</h6>%s',
+					esc_html__( 'Related Entry ID', 'gr-clickup' ),
+					esc_html__( 'A merge tag for the field that holds the other entry\'s ID. The feed updates the ClickUp task that was created from that entry.', 'gr-clickup' )
+				),
+				'dependency' => array(
+					'live'   => true,
+					'fields' => array(
+						array(
+							'field'  => 'content_type',
+							'values' => array( 'task_update' ),
+						),
+						array(
+							'field'  => 'task_source',
+							'values' => array( 'related' ),
+						),
+					),
+				),
+			),
 		);
+	}
+
+	/**
+	 * Feed settings section for sending files to the task.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @return array|null Section, or null when the form has nothing that can be attached.
+	 */
+	private function get_attachments_section() {
+		$form    = $this->get_current_form();
+		$choices = array();
+
+		if ( is_array( $form ) && ! empty( $form['fields'] ) ) {
+			foreach ( $form['fields'] as $field ) {
+				if ( 'fileupload' !== $field->get_input_type() ) {
+					continue;
+				}
+				$choices[] = array(
+					'name'  => 'attach_field_' . $field->id,
+					'label' => sprintf(
+						/* translators: %s: field label */
+						esc_html__( 'Files uploaded to "%s"', 'gr-clickup' ),
+						GFCommon::get_label( $field )
+					),
+				);
+			}
+		}
+
+		if ( function_exists( 'gravity_flow_pdf' ) ) {
+			$choices[] = array(
+				'name'  => 'attach_flow_pdf',
+				'label' => esc_html__( 'The PDF Gravity Flow generated for this entry', 'gr-clickup' ),
+			);
+		}
+
+		if ( empty( $choices ) ) {
+			return null;
+		}
+
+		return array(
+			'title'       => esc_html__( 'Attachments', 'gr-clickup' ),
+			'description' => esc_html__( 'Files to add to the ClickUp task. A file is only sent once per task, even if the feed runs again.', 'gr-clickup' ),
+			'dependency'  => array(
+				'field'  => 'content_type',
+				'values' => array( 'task', 'task_update' ),
+			),
+			'fields'      => array(
+				array(
+					'name'    => 'attachments',
+					'label'   => esc_html__( 'Attach', 'gr-clickup' ),
+					'type'    => 'checkbox',
+					'choices' => $choices,
+				),
+			),
+		);
+	}
+
+	/**
+	 * Local files a feed should attach to the task.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param array $feed  Feed.
+	 * @param array $entry Entry.
+	 * @param array $form  Form.
+	 * @return array[] Each item has 'path' and 'name'.
+	 */
+	private function get_feed_attachments( $feed, $entry, $form ) {
+		$files = array();
+		$meta  = isset( $feed['meta'] ) && is_array( $feed['meta'] ) ? $feed['meta'] : array();
+
+		foreach ( $meta as $key => $enabled ) {
+			if ( empty( $enabled ) || 0 !== strpos( (string) $key, 'attach_field_' ) ) {
+				continue;
+			}
+			$field_id = substr( $key, strlen( 'attach_field_' ) );
+			$value    = isset( $entry[ $field_id ] ) ? $entry[ $field_id ] : '';
+			if ( '' === (string) $value ) {
+				continue;
+			}
+			// Multi-file fields store a JSON array of URLs; single-file fields store one URL.
+			$urls = json_decode( $value, true );
+			$urls = is_array( $urls ) ? $urls : array( $value );
+			foreach ( $urls as $url ) {
+				$path = $this->upload_url_to_path( (string) $url, $entry );
+				if ( '' !== $path ) {
+					$files[] = array(
+						'path' => $path,
+						'name' => basename( $path ),
+					);
+				}
+			}
+		}
+
+		if ( ! empty( $meta['attach_flow_pdf'] ) && function_exists( 'gravity_flow_pdf' ) ) {
+			$path = (string) gravity_flow_pdf()->get_file_path( $entry['id'], $form['id'] );
+			if ( '' !== $path && is_file( $path ) ) {
+				$files[] = array(
+					'path' => $path,
+					'name' => sanitize_file_name( remove_accents( wp_strip_all_tags( $form['title'] ) ) ) . '.pdf',
+				);
+			} else {
+				$this->log_debug( __METHOD__ . "(): No Gravity Flow PDF found for entry #{$entry['id']}." );
+			}
+		}
+
+		/**
+		 * Filter the files a feed attaches to its ClickUp task.
+		 *
+		 * @since 1.0.0-beta-6
+		 * @param array[] $files Each item: array( 'path' => absolute path, 'name' => attachment name ).
+		 * @param array   $feed  Feed.
+		 * @param array   $entry Entry.
+		 * @param array   $form  Form.
+		 */
+		$files = apply_filters( 'gr_clickup_task_attachments', $files, $feed, $entry, $form );
+
+		return is_array( $files ) ? $files : array();
+	}
+
+	/**
+	 * Convert a Gravity Forms upload URL to its path on disk.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $url   File URL stored on the entry.
+	 * @param array  $entry Entry.
+	 * @return string Path, or an empty string when the file is not on this server.
+	 */
+	private function upload_url_to_path( $url, $entry ) {
+		$path = '';
+		if ( method_exists( 'GFFormsModel', 'get_physical_file_path' ) ) {
+			$path = (string) GFFormsModel::get_physical_file_path( $url, rgar( $entry, 'id' ) );
+		}
+		if ( '' === $path || ! is_file( $path ) ) {
+			$uploads = wp_upload_dir();
+			$path    = str_replace( $uploads['baseurl'], $uploads['basedir'], $url );
+		}
+
+		return is_file( $path ) ? $path : '';
+	}
+
+	/**
+	 * Send a feed's files to a task, skipping any already sent to it.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $task_id Task ID.
+	 * @param array  $feed    Feed.
+	 * @param array  $entry   Entry.
+	 * @param array  $form    Form.
+	 * @return array {
+	 *     @type int      $attached Number of files sent.
+	 *     @type string[] $errors   Problems.
+	 * }
+	 */
+	private function attach_feed_files( $task_id, $feed, $entry, $form ) {
+		$result = array(
+			'attached' => 0,
+			'errors'   => array(),
+		);
+
+		foreach ( $this->get_feed_attachments( $feed, $entry, $form ) as $file ) {
+			$path = isset( $file['path'] ) ? (string) $file['path'] : '';
+			$name = isset( $file['name'] ) && '' !== $file['name'] ? (string) $file['name'] : basename( $path );
+			if ( '' === $path ) {
+				continue;
+			}
+
+			// The file's modified time is part of the key so a regenerated PDF is sent again.
+			$sent_key = 'gr_clickup_attached_' . md5( $task_id . '|' . $path . '|' . (string) @filemtime( $path ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+			if ( gform_get_meta( $entry['id'], $sent_key ) ) {
+				continue;
+			}
+
+			$response = $this->api->attach_file( $task_id, $path, $name );
+			if ( is_wp_error( $response ) ) {
+				$result['errors'][] = sprintf( '%s: %s', $name, $response->get_error_message() );
+				continue;
+			}
+
+			gform_update_meta( $entry['id'], $sent_key, time(), $form['id'] );
+			++$result['attached'];
+		}
+
+		if ( ! empty( $result['errors'] ) ) {
+			$msg = sprintf(
+				/* translators: %s: list of file problems */
+				esc_html__( 'Some files were not attached to the ClickUp task: %s', 'gr-clickup' ),
+				implode( '; ', $result['errors'] )
+			);
+			$this->log_error( __METHOD__ . "(): Feed #{$feed['id']}, entry #{$entry['id']}: " . $msg );
+			$this->add_note( $entry['id'], $msg, 'error' );
+		}
+
+		return $result;
 	}
 
 	/**
@@ -1798,6 +2026,10 @@ class GRClickUp extends GFFeedAddOn {
 				$path    = (string) wp_parse_url( $task_id, PHP_URL_PATH );
 				$task_id = basename( untrailingslashit( $path ) );
 			}
+		} elseif ( 'related' === $source ) {
+			$related = isset( $feed['meta']['related_entry_id'] ) ? $feed['meta']['related_entry_id'] : '';
+			$related = absint( trim( GFCommon::replace_variables( $related, $form, $entry, false, false, false, 'text' ) ) );
+			$task_id = $related ? (string) gform_get_meta( $related, 'gr_clickup_task_id' ) : '';
 		} else {
 			// Read meta directly: the entry array may predate the Create Task feed.
 			$task_id = (string) gform_get_meta( $entry['id'], 'gr_clickup_task_id' );
@@ -1832,7 +2064,7 @@ class GRClickUp extends GFFeedAddOn {
 	private function process_task_update_feed( $feed, $entry, $form ) {
 		$task_id = $this->get_update_task_id( $feed, $entry, $form );
 		if ( '' === $task_id ) {
-			$msg = esc_html__( 'No ClickUp task was found to update. A Create Task feed has to run for this entry first, or the feed needs a task ID.', 'gr-clickup' );
+			$msg = esc_html__( 'No ClickUp task was found to update. A Create Task feed has to run first for this entry (or the related entry), or the feed needs a task ID.', 'gr-clickup' );
 			$this->log_error( __METHOD__ . '(): ' . $msg );
 			$this->add_feed_error( $msg, $feed, $entry, $form );
 			return new WP_Error( 'gr_clickup_config', $msg );
@@ -1843,8 +2075,10 @@ class GRClickUp extends GFFeedAddOn {
 		$custom  = $this->prepare_feed_custom_fields( $feed, $entry, $form, $list_id );
 		$changes = array();
 
-		if ( '' === $status && empty( $custom['values'] ) && empty( $custom['errors'] ) ) {
-			$msg = esc_html__( 'This Update Task feed has no status or custom field values to send.', 'gr-clickup' );
+		$files = $this->get_feed_attachments( $feed, $entry, $form );
+
+		if ( '' === $status && empty( $custom['values'] ) && empty( $custom['errors'] ) && empty( $files ) ) {
+			$msg = esc_html__( 'This Update Task feed has no status, custom field values or files to send.', 'gr-clickup' );
 			$this->log_debug( __METHOD__ . '(): ' . $msg );
 			$this->add_note( $entry['id'], $msg );
 			return $entry;
@@ -1882,6 +2116,20 @@ class GRClickUp extends GFFeedAddOn {
 
 		if ( ! empty( $field_errors ) ) {
 			$this->add_custom_field_errors_note( $field_errors, $feed, $entry, $form );
+		}
+
+		$attached = $this->attach_feed_files( $task_id, $feed, $entry, $form );
+		if ( $attached['attached'] > 0 ) {
+			$changes[] = sprintf(
+				/* translators: %d: number of files */
+				esc_html( _n( '%d file attached', '%d files attached', $attached['attached'], 'gr-clickup' ) ),
+				$attached['attached']
+			);
+		}
+
+		if ( empty( $changes ) && empty( $field_errors ) && empty( $attached['errors'] ) ) {
+			// Nothing new to send, e.g. the files were already attached by an earlier run.
+			return $entry;
 		}
 
 		if ( empty( $changes ) ) {

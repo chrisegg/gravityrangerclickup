@@ -779,6 +779,76 @@ class GR_ClickUp_API {
 	}
 
 	/**
+	 * Attach a local file to a task.
+	 *
+	 * @since 1.0.0-beta-6
+	 * @param string $task_id   Task ID.
+	 * @param string $file_path Absolute path of a readable file.
+	 * @param string $file_name Name to give the attachment in ClickUp. Defaults to the file's own name.
+	 * @return array|WP_Error Attachment details or error.
+	 */
+	public function attach_file( $task_id, $file_path, $file_name = '' ) {
+		$task_id = $this->sanitize_id( $task_id );
+		if ( '' === $task_id ) {
+			return new WP_Error( 'missing_task_id', 'Task ID is required' );
+		}
+		if ( ! is_string( $file_path ) || ! is_file( $file_path ) || ! is_readable( $file_path ) ) {
+			return new WP_Error( 'file_not_readable', 'File not found or not readable' );
+		}
+
+		$auth = $this->resolve_auth_for_request();
+		if ( '' === $auth['secret'] ) {
+			return new WP_Error( 'no_token', 'No ClickUp credentials configured' );
+		}
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- local file read.
+		$contents = file_get_contents( $file_path );
+		if ( false === $contents ) {
+			return new WP_Error( 'file_not_readable', 'File could not be read' );
+		}
+
+		$file_name = '' !== $file_name ? $file_name : basename( $file_path );
+		$file_name = str_replace( array( '"', "\r", "\n" ), '', $file_name );
+		$type      = wp_check_filetype( $file_path );
+		$mime      = ! empty( $type['type'] ) ? $type['type'] : 'application/octet-stream';
+		$boundary  = 'grclickup' . wp_generate_password( 24, false );
+
+		$body  = '--' . $boundary . "\r\n";
+		$body .= 'Content-Disposition: form-data; name="attachment"; filename="' . $file_name . '"' . "\r\n";
+		$body .= 'Content-Type: ' . $mime . "\r\n\r\n";
+		$body .= $contents . "\r\n";
+		$body .= '--' . $boundary . "--\r\n";
+
+		$this->log_debug( __METHOD__ . "(): Attaching {$file_name} to task {$task_id}" );
+
+		$response = wp_remote_post(
+			"https://api.clickup.com/api/v2/task/{$task_id}/attachment",
+			array(
+				'timeout' => 60,
+				'headers' => array(
+					'Authorization' => $auth['authorization'],
+					'Content-Type'  => 'multipart/form-data; boundary=' . $boundary,
+				),
+				'body'    => $body,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$code = wp_remote_retrieve_response_code( $response );
+		$data = json_decode( wp_remote_retrieve_body( $response ), true );
+
+		if ( $code < 200 || $code >= 300 ) {
+			$message = is_array( $data ) && isset( $data['err'] ) ? $data['err'] : 'Attachment upload failed (HTTP ' . $code . ')';
+			return new WP_Error( 'clickup_api_error', $message );
+		}
+
+		return is_array( $data ) ? $data : array();
+	}
+
+	/**
 	 * Reduce an ID to the characters ClickUp uses in task and field IDs.
 	 *
 	 * @since 1.0.0-beta-5
