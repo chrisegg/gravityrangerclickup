@@ -638,6 +638,11 @@ class GR_ClickUp_API {
 			$sanitized_data['due_date'] = absint( $task_data['due_date'] );
 		}
 
+		// Custom field values are prepared (typed) by GR_ClickUp_Field_Values before they get here.
+		if ( ! empty( $task_data['custom_fields'] ) && is_array( $task_data['custom_fields'] ) ) {
+			$sanitized_data['custom_fields'] = array_values( $task_data['custom_fields'] );
+		}
+
 		$this->log_debug( __METHOD__ . "(): Creating task in list {$list_id}" );
 
 		return $this->request(
@@ -647,6 +652,141 @@ class GR_ClickUp_API {
 				'body'   => wp_json_encode( $sanitized_data ),
 			)
 		);
+	}
+
+	/**
+	 * Get the custom fields available on a list.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $list_id   List ID.
+	 * @param bool   $use_cache Whether a short-lived cached copy may be used.
+	 * @return array|WP_Error Array of ClickUp custom field definitions or error.
+	 */
+	public function get_list_custom_fields( $list_id, $use_cache = true ) {
+		if ( empty( $list_id ) ) {
+			return new WP_Error( 'missing_list_id', 'List ID is required' );
+		}
+
+		$list_id   = sanitize_text_field( $list_id );
+		$cache_key = 'gr_clickup_fields_' . md5( $this->get_api_token() . '_' . $list_id );
+
+		if ( $use_cache ) {
+			$cached = get_transient( $cache_key );
+			if ( is_array( $cached ) ) {
+				return $cached;
+			}
+		}
+
+		$response = $this->request( "list/{$list_id}/field" );
+		if ( is_wp_error( $response ) ) {
+			$this->log_error( __METHOD__ . '(): Failed to fetch custom fields - ' . $response->get_error_message() );
+			return $response;
+		}
+
+		$fields = isset( $response['fields'] ) && is_array( $response['fields'] ) ? $response['fields'] : array();
+		set_transient( $cache_key, $fields, 10 * MINUTE_IN_SECONDS );
+
+		return $fields;
+	}
+
+	/**
+	 * Get a task.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $task_id Task ID.
+	 * @return array|WP_Error Task or error.
+	 */
+	public function get_task( $task_id ) {
+		$task_id = $this->sanitize_id( $task_id );
+		if ( '' === $task_id ) {
+			return new WP_Error( 'missing_task_id', 'Task ID is required' );
+		}
+
+		return $this->request( "task/{$task_id}" );
+	}
+
+	/**
+	 * Update a task's core properties (status, name, description, due date).
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $task_id   Task ID.
+	 * @param array  $task_data Properties to change. Only the keys present are sent.
+	 * @return array|WP_Error Updated task or error.
+	 */
+	public function update_task( $task_id, $task_data ) {
+		$task_id = $this->sanitize_id( $task_id );
+		if ( '' === $task_id ) {
+			return new WP_Error( 'missing_task_id', 'Task ID is required' );
+		}
+
+		$body = array();
+		foreach ( array( 'name', 'status' ) as $key ) {
+			if ( isset( $task_data[ $key ] ) && '' !== $task_data[ $key ] ) {
+				$body[ $key ] = sanitize_text_field( $task_data[ $key ] );
+			}
+		}
+		if ( isset( $task_data['description'] ) && '' !== $task_data['description'] ) {
+			$body['description'] = sanitize_textarea_field( $task_data['description'] );
+		}
+		if ( ! empty( $task_data['due_date'] ) ) {
+			$body['due_date'] = absint( $task_data['due_date'] );
+		}
+
+		if ( empty( $body ) ) {
+			return new WP_Error( 'nothing_to_update', 'No task properties to update' );
+		}
+
+		$this->log_debug( __METHOD__ . "(): Updating task {$task_id}" );
+
+		return $this->request(
+			"task/{$task_id}",
+			array(
+				'method' => 'PUT',
+				'body'   => wp_json_encode( $body ),
+			)
+		);
+	}
+
+	/**
+	 * Set one custom field value on a task.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $task_id       Task ID.
+	 * @param string $field_id      Custom field ID (UUID).
+	 * @param mixed  $value         Prepared value (see GR_ClickUp_Field_Values).
+	 * @param array  $value_options Optional value options, e.g. array( 'time' => true ) for dates.
+	 * @return array|WP_Error Response or error.
+	 */
+	public function set_custom_field_value( $task_id, $field_id, $value, $value_options = array() ) {
+		$task_id  = $this->sanitize_id( $task_id );
+		$field_id = $this->sanitize_id( $field_id );
+		if ( '' === $task_id || '' === $field_id ) {
+			return new WP_Error( 'missing_parameters', 'Task ID and custom field ID are required' );
+		}
+
+		$body = array( 'value' => $value );
+		if ( ! empty( $value_options ) ) {
+			$body['value_options'] = $value_options;
+		}
+
+		return $this->request(
+			"task/{$task_id}/field/{$field_id}",
+			array(
+				'method' => 'POST',
+				'body'   => wp_json_encode( $body ),
+			)
+		);
+	}
+
+	/**
+	 * Reduce an ID to the characters ClickUp uses in task and field IDs.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param mixed $id Raw ID.
+	 * @return string
+	 */
+	private function sanitize_id( $id ) {
+		return is_scalar( $id ) ? preg_replace( '/[^a-zA-Z0-9_\-]/', '', (string) $id ) : '';
 	}
 
 	/**

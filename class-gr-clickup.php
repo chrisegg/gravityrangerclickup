@@ -117,6 +117,9 @@ class GRClickUp extends GFFeedAddOn {
 		if ( ! class_exists( 'GR_ClickUp_API' ) ) {
 			require_once GR_CLICKUP_PATH . 'includes/class-gr-clickup-api.php';
 		}
+		if ( ! class_exists( 'GR_ClickUp_Field_Values' ) ) {
+			require_once GR_CLICKUP_PATH . 'includes/class-gr-clickup-field-values.php';
+		}
 		if ( ! class_exists( 'GR_License_Updater' ) ) {
 			require_once GR_CLICKUP_PATH . 'includes/class-gr-license-updater.php';
 		}
@@ -342,6 +345,9 @@ class GRClickUp extends GFFeedAddOn {
 		add_action( 'admin_init', array( $this, 'maybe_handle_clickup_oauth' ), 5 );
 		add_action( 'admin_notices', array( $this, 'clickup_admin_notices' ) );
 		add_filter( 'pre_update_option_gravityformsaddon_gr-clickup_settings', array( $this, 'pre_update_plugin_settings' ), 10, 3 );
+
+		add_filter( 'gform_custom_merge_tags', array( $this, 'add_custom_merge_tags' ), 10, 4 );
+		add_filter( 'gform_replace_merge_tags', array( $this, 'replace_task_merge_tags' ), 10, 7 );
 
 		add_action( 'wp_ajax_gr_clickup_get_spaces', array( $this, 'ajax_get_spaces' ) );
 		add_action( 'wp_ajax_gr_clickup_get_folders', array( $this, 'ajax_get_folders' ) );
@@ -1093,6 +1099,10 @@ class GRClickUp extends GFFeedAddOn {
 								'value' => 'task',
 							),
 							array(
+								'label' => esc_html__( 'Update Task', 'gr-clickup' ),
+								'value' => 'task_update',
+							),
+							array(
 								'label' => esc_html__( 'Create Document', 'gr-clickup' ),
 								'value' => 'doc',
 							),
@@ -1102,7 +1112,7 @@ class GRClickUp extends GFFeedAddOn {
 						'tooltip'  => sprintf(
 							'<strong>%s</strong>%s',
 							esc_html__( 'Content Type', 'gr-clickup' ),
-							esc_html__( 'Select whether to create a task or a document in ClickUp.', 'gr-clickup' )
+							esc_html__( 'Select whether to create a task, update a task that already exists, or create a document in ClickUp.', 'gr-clickup' )
 						),
 					),
 					array(
@@ -1148,11 +1158,11 @@ class GRClickUp extends GFFeedAddOn {
 						'tooltip'    => sprintf(
 							'<strong>%s</strong>%s',
 							esc_html__( 'List', 'gr-clickup' ),
-							esc_html__( 'Select the ClickUp list where content will be created.', 'gr-clickup' )
+							esc_html__( 'Select the ClickUp list where content will be created. For Update Task feeds, select the list the task lives in so its statuses and custom fields can be loaded.', 'gr-clickup' )
 						),
 						'dependency' => array(
 							'field'  => 'content_type',
-							'values' => array( 'task' ),
+							'values' => array( 'task', 'task_update' ),
 						),
 					),
 				),
@@ -1216,6 +1226,10 @@ class GRClickUp extends GFFeedAddOn {
 							esc_html__( 'Content', 'gr-clickup' ),
 							esc_html__( 'Enter the content for your task or document. You can use merge tags to include form field values. Example: {Name:1} submitted this form on {Date:2}. Use {all_fields} to include all form fields.', 'gr-clickup' )
 						),
+						'dependency' => array(
+							'field'  => 'content_type',
+							'values' => array( 'task', 'doc' ),
+						),
 					),
 					array(
 						'name'       => 'task_status',
@@ -1226,11 +1240,11 @@ class GRClickUp extends GFFeedAddOn {
 						'tooltip'    => sprintf(
 							'<strong>%s</strong>%s',
 							esc_html__( 'Task Status', 'gr-clickup' ),
-							esc_html__( 'Select the default status for newly created tasks.', 'gr-clickup' )
+							esc_html__( 'For Create Task feeds, the status new tasks start in. For Update Task feeds, the status to move the task to; leave it unselected to keep the current status.', 'gr-clickup' )
 						),
 						'dependency' => array(
 							'field'  => 'content_type',
-							'values' => array( 'task' ),
+							'values' => array( 'task', 'task_update' ),
 						),
 					),
 					array(
@@ -1251,6 +1265,13 @@ class GRClickUp extends GFFeedAddOn {
 				),
 			),
 		);
+
+		$fields[1]['fields'] = array_merge( $this->get_task_update_target_fields(), $fields[1]['fields'] );
+
+		$custom_fields_section = $this->get_custom_fields_section( $list_id );
+		if ( $custom_fields_section ) {
+			$fields[] = $custom_fields_section;
+		}
 
 		$fields[] = array(
 			'title'       => esc_html__( 'Feed Conditions', 'gr-clickup' ),
@@ -1289,6 +1310,10 @@ class GRClickUp extends GFFeedAddOn {
 			$this->log_error( __METHOD__ . '(): ' . $msg );
 			$this->add_feed_error( $msg, $feed, $entry, $form );
 			return new WP_Error( 'gr_clickup_config', $msg );
+		}
+
+		if ( 'task_update' === $content_type ) {
+			return $this->process_task_update_feed( $feed, $entry, $form );
 		}
 
 		$content = isset( $feed['meta']['content'] ) ? $feed['meta']['content'] : '';
@@ -1379,9 +1404,51 @@ class GRClickUp extends GFFeedAddOn {
 			$task_data['due_date'] = strtotime( $due_date ) * 1000;
 		}
 
+		// Don't create a second task when this feed runs again for the same entry (e.g. a restarted workflow step).
+		$existing_task_id = gform_get_meta( $entry['id'], 'gr_clickup_task_id_' . $feed['id'] );
+		/**
+		 * Allow a Create Task feed to create another task for an entry it already created one for.
+		 *
+		 * @since 1.0.0-beta-5
+		 * @param bool  $allow Whether to create a duplicate. Default false.
+		 * @param array $feed  Feed.
+		 * @param array $entry Entry.
+		 * @param array $form  Form.
+		 */
+		if ( ! empty( $existing_task_id ) && ! apply_filters( 'gr_clickup_allow_duplicate_task', false, $feed, $entry, $form ) ) {
+			$this->log_debug( __METHOD__ . "(): Entry #{$entry['id']} already has task {$existing_task_id} from feed #{$feed['id']}; not creating another." );
+			$this->add_note(
+				$entry['id'],
+				sprintf(
+					/* translators: %s: ClickUp task ID */
+					esc_html__( 'ClickUp task %s was already created from this entry by this feed, so a new one was not created.', 'gr-clickup' ),
+					$existing_task_id
+				)
+			);
+			$entry['gr_clickup_task_id'] = gform_get_meta( $entry['id'], 'gr_clickup_task_id' );
+			return $entry;
+		}
+
+		$custom = $this->prepare_feed_custom_fields( $feed, $entry, $form, $list_id );
+		if ( ! empty( $custom['values'] ) ) {
+			$task_data['custom_fields'] = array();
+			foreach ( $custom['values'] as $field_id => $prepared ) {
+				$task_data['custom_fields'][] = array_merge( array( 'id' => $field_id ), $prepared );
+			}
+		}
+
 		$this->log_debug( __METHOD__ . '(): Creating task with payload: ' . print_r( $task_data, true ) );
 
-		$response = $this->api->create_task( $task_data, $list_id );
+		$response       = $this->api->create_task( $task_data, $list_id );
+		$set_one_by_one = false;
+
+		// One bad custom field value rejects the whole request. Create the task anyway, then set the fields one at a time.
+		if ( is_wp_error( $response ) && ! empty( $task_data['custom_fields'] ) && 'invalid_token' !== $response->get_error_code() ) {
+			$this->log_debug( __METHOD__ . '(): Create with custom fields failed (' . $response->get_error_message() . '); retrying without them.' );
+			unset( $task_data['custom_fields'] );
+			$response       = $this->api->create_task( $task_data, $list_id );
+			$set_one_by_one = true;
+		}
 
 		if ( is_wp_error( $response ) ) {
 			$reason = $response->get_error_message();
@@ -1399,6 +1466,26 @@ class GRClickUp extends GFFeedAddOn {
 			'https://app.clickup.com/t/%s',
 			isset( $response['id'] ) ? $response['id'] : 'unknown'
 		);
+
+		if ( ! empty( $response['id'] ) ) {
+			$task_id  = sanitize_text_field( $response['id'] );
+			$task_url = ! empty( $response['url'] ) ? esc_url_raw( $response['url'] ) : $list_url;
+
+			gform_update_meta( $entry['id'], 'gr_clickup_task_id', $task_id, $form['id'] );
+			gform_update_meta( $entry['id'], 'gr_clickup_task_url', $task_url, $form['id'] );
+			gform_update_meta( $entry['id'], 'gr_clickup_task_id_' . $feed['id'], $task_id, $form['id'] );
+
+			$entry['gr_clickup_task_id']  = $task_id;
+			$entry['gr_clickup_task_url'] = $task_url;
+
+			if ( $set_one_by_one ) {
+				$custom['errors'] = array_merge( $custom['errors'], $this->set_task_custom_fields( $task_id, $custom['values'] ) );
+			}
+		}
+
+		if ( ! empty( $custom['errors'] ) ) {
+			$this->add_custom_field_errors_note( $custom['errors'], $feed, $entry, $form );
+		}
 
 		GFAPI::add_note(
 			$entry['id'],
@@ -1513,6 +1600,519 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
+	 * Settings that choose which task an Update Task feed changes.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @return array
+	 */
+	private function get_task_update_target_fields() {
+		return array(
+			array(
+				'name'          => 'task_source',
+				'label'         => esc_html__( 'Task to Update', 'gr-clickup' ),
+				'type'          => 'select',
+				'class'         => 'medium',
+				'default_value' => 'entry',
+				'choices'       => array(
+					array(
+						'label' => esc_html__( 'The task created from this entry', 'gr-clickup' ),
+						'value' => 'entry',
+					),
+					array(
+						'label' => esc_html__( 'A task ID from a field or merge tag', 'gr-clickup' ),
+						'value' => 'custom',
+					),
+				),
+				'tooltip'       => sprintf(
+					'<h6>%s</h6>%s',
+					esc_html__( 'Task to Update', 'gr-clickup' ),
+					esc_html__( 'By default the feed updates the task a Create Task feed made for this same entry. Choose the second option to update any other task by its ID.', 'gr-clickup' )
+				),
+				'dependency'    => array(
+					'field'  => 'content_type',
+					'values' => array( 'task_update' ),
+				),
+			),
+			array(
+				'name'       => 'task_id_value',
+				'label'      => esc_html__( 'Task ID', 'gr-clickup' ),
+				'type'       => 'text',
+				'class'      => 'medium merge-tag-support mt-position-right',
+				'tooltip'    => sprintf(
+					'<h6>%s</h6>%s',
+					esc_html__( 'Task ID', 'gr-clickup' ),
+					esc_html__( 'Enter a ClickUp task ID or task URL, or a merge tag for a field that holds one.', 'gr-clickup' )
+				),
+				'dependency' => array(
+					'live'   => true,
+					'fields' => array(
+						array(
+							'field'  => 'content_type',
+							'values' => array( 'task_update' ),
+						),
+						array(
+							'field'  => 'task_source',
+							'values' => array( 'custom' ),
+						),
+					),
+				),
+			),
+		);
+	}
+
+	/**
+	 * Feed settings section that maps values to the list's ClickUp custom fields.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $list_id Selected list ID.
+	 * @return array|null Section, or null when no list is selected yet.
+	 */
+	private function get_custom_fields_section( $list_id ) {
+		if ( empty( $list_id ) ) {
+			return null;
+		}
+
+		$dependency = array(
+			'field'  => 'content_type',
+			'values' => array( 'task', 'task_update' ),
+		);
+
+		// Always read fresh here so a field just added in ClickUp shows up on reload.
+		$custom_fields = $this->api->get_list_custom_fields( $list_id, false );
+		$choices       = array();
+
+		if ( is_array( $custom_fields ) ) {
+			foreach ( $custom_fields as $custom_field ) {
+				if ( ! GR_ClickUp_Field_Values::is_supported( $custom_field ) ) {
+					continue;
+				}
+				$choices[] = array(
+					'label' => sprintf( '%s (%s)', $custom_field['name'], str_replace( '_', ' ', $custom_field['type'] ) ),
+					'value' => $custom_field['id'],
+				);
+			}
+		}
+
+		$section = array(
+			'title'       => esc_html__( 'Custom Fields', 'gr-clickup' ),
+			'description' => esc_html__( 'Send values to the custom fields on this list. Pick a form field, or choose a custom value to type fixed text or merge tags. Dropdown and label fields are matched by option name. Rows with an empty value are skipped.', 'gr-clickup' ),
+			'dependency'  => $dependency,
+			'fields'      => array(),
+		);
+
+		if ( empty( $choices ) ) {
+			$section['fields'][] = array(
+				'name' => 'custom_fields_none',
+				'type' => 'html',
+				'html' => is_wp_error( $custom_fields )
+					? esc_html__( 'The custom fields for this list could not be loaded from ClickUp. Reload the page to try again.', 'gr-clickup' )
+					: esc_html__( 'This list has no custom fields that can be mapped yet. Add them in ClickUp, then reload this page.', 'gr-clickup' ),
+			);
+			return $section;
+		}
+
+		$section['fields'][] = array(
+			'name'        => 'custom_fields',
+			'label'       => esc_html__( 'Custom Field Mapping', 'gr-clickup' ),
+			'type'        => 'generic_map',
+			'merge_tags'  => true,
+			'key_field'   => array(
+				'title'        => esc_html__( 'ClickUp Custom Field', 'gr-clickup' ),
+				'choices'      => $choices,
+				'allow_custom' => false,
+			),
+			'value_field' => array(
+				'title'        => esc_html__( 'Value', 'gr-clickup' ),
+				'allow_custom' => true,
+			),
+			'tooltip'     => sprintf(
+				'<h6>%s</h6>%s',
+				esc_html__( 'Custom Field Mapping', 'gr-clickup' ),
+				esc_html__( 'Each row sets one ClickUp custom field. On Update Task feeds only the fields listed here are changed; everything else on the task is left alone.', 'gr-clickup' )
+			),
+		);
+
+		return $section;
+	}
+
+	/**
+	 * Resolve a feed's custom field mapping into values ready for the ClickUp API.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param array  $feed    Feed.
+	 * @param array  $entry   Entry.
+	 * @param array  $form    Form.
+	 * @param string $list_id List ID the custom fields belong to.
+	 * @return array {
+	 *     @type array    $values Prepared values keyed by ClickUp custom field ID.
+	 *     @type string[] $errors Human-readable problems for values that could not be used.
+	 * }
+	 */
+	private function prepare_feed_custom_fields( $feed, $entry, $form, $list_id ) {
+		$result = array(
+			'values' => array(),
+			'errors' => array(),
+		);
+
+		$rows = isset( $feed['meta']['custom_fields'] ) ? $feed['meta']['custom_fields'] : array();
+		if ( empty( $rows ) || ! is_array( $rows ) ) {
+			return $result;
+		}
+
+		$definitions = $this->api->get_list_custom_fields( $list_id );
+		if ( is_wp_error( $definitions ) ) {
+			$result['errors'][] = sprintf(
+				/* translators: %s: API error message */
+				esc_html__( 'Could not load the list\'s custom fields: %s', 'gr-clickup' ),
+				$definitions->get_error_message()
+			);
+			return $result;
+		}
+
+		$by_id = array();
+		foreach ( $definitions as $definition ) {
+			if ( isset( $definition['id'] ) ) {
+				$by_id[ $definition['id'] ] = $definition;
+			}
+		}
+
+		foreach ( $rows as $row ) {
+			$field_id = isset( $row['key'] ) ? $row['key'] : '';
+			if ( 'gf_custom' === $field_id ) {
+				$field_id = isset( $row['custom_key'] ) ? $row['custom_key'] : '';
+			}
+			$source = isset( $row['value'] ) ? $row['value'] : '';
+
+			if ( '' === (string) $field_id || '' === (string) $source ) {
+				continue;
+			}
+
+			if ( ! isset( $by_id[ $field_id ] ) ) {
+				$result['errors'][] = sprintf(
+					/* translators: %s: ClickUp custom field ID */
+					esc_html__( 'Custom field %s no longer exists on this list.', 'gr-clickup' ),
+					$field_id
+				);
+				continue;
+			}
+
+			$alternates = array();
+			if ( 'gf_custom' === $source ) {
+				$custom_value = isset( $row['custom_value'] ) ? $row['custom_value'] : '';
+				$raw          = GFCommon::replace_variables( $custom_value, $form, $entry, false, false, false, 'text' );
+			} else {
+				$raw      = $this->get_field_value( $form, $entry, $source );
+				$gf_field = GFAPI::get_field( $form, $source );
+				// Choice fields can store a value that differs from the label people see; try both.
+				if ( $gf_field && ! empty( $gf_field->choices ) && is_scalar( $raw ) && '' !== (string) $raw ) {
+					$alternates[] = GFFormsModel::get_choice_text( $gf_field, $raw );
+				}
+			}
+
+			/**
+			 * Filter the raw value before it is converted for a ClickUp custom field.
+			 *
+			 * @since 1.0.0-beta-5
+			 * @param mixed $raw          Raw value.
+			 * @param array $custom_field ClickUp custom field definition.
+			 * @param array $feed         Feed.
+			 * @param array $entry        Entry.
+			 * @param array $form         Form.
+			 */
+			$raw = apply_filters( 'gr_clickup_custom_field_value', $raw, $by_id[ $field_id ], $feed, $entry, $form );
+
+			$prepared = GR_ClickUp_Field_Values::prepare( $by_id[ $field_id ], $raw, $alternates );
+			if ( null === $prepared ) {
+				continue;
+			}
+			if ( is_wp_error( $prepared ) ) {
+				$result['errors'][] = $prepared->get_error_message();
+				continue;
+			}
+
+			$result['values'][ $field_id ] = $prepared;
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Set prepared custom field values on a task, one request per field.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string $task_id Task ID.
+	 * @param array  $values  Prepared values keyed by custom field ID.
+	 * @return string[] Problems, empty when every field was set.
+	 */
+	private function set_task_custom_fields( $task_id, $values ) {
+		$errors = array();
+
+		foreach ( $values as $field_id => $prepared ) {
+			$response = $this->api->set_custom_field_value(
+				$task_id,
+				$field_id,
+				$prepared['value'],
+				isset( $prepared['value_options'] ) ? $prepared['value_options'] : array()
+			);
+
+			if ( is_wp_error( $response ) ) {
+				$errors[] = sprintf( '%s: %s', $field_id, $response->get_error_message() );
+			}
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * Record custom field problems on the entry without failing the whole feed.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string[] $errors Problems.
+	 * @param array    $feed   Feed.
+	 * @param array    $entry  Entry.
+	 * @param array    $form   Form.
+	 * @return void
+	 */
+	private function add_custom_field_errors_note( $errors, $feed, $entry, $form ) {
+		unset( $form );
+		$msg = sprintf(
+			/* translators: %s: list of custom field problems */
+			esc_html__( 'Some ClickUp custom fields were not set: %s', 'gr-clickup' ),
+			implode( '; ', $errors )
+		);
+		$this->log_error( __METHOD__ . "(): Feed #{$feed['id']}, entry #{$entry['id']}: " . $msg );
+		$this->add_note( $entry['id'], $msg, 'error' );
+	}
+
+	/**
+	 * Work out which task an Update Task feed should change.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param array $feed  Feed.
+	 * @param array $entry Entry.
+	 * @param array $form  Form.
+	 * @return string Task ID, or an empty string when none is known.
+	 */
+	private function get_update_task_id( $feed, $entry, $form ) {
+		$source = isset( $feed['meta']['task_source'] ) ? $feed['meta']['task_source'] : 'entry';
+
+		if ( 'custom' === $source ) {
+			$task_id = isset( $feed['meta']['task_id_value'] ) ? $feed['meta']['task_id_value'] : '';
+			$task_id = trim( GFCommon::replace_variables( $task_id, $form, $entry, false, false, false, 'text' ) );
+			// Accept a pasted task URL such as https://app.clickup.com/t/86abc123.
+			if ( false !== strpos( $task_id, '/' ) ) {
+				$path    = (string) wp_parse_url( $task_id, PHP_URL_PATH );
+				$task_id = basename( untrailingslashit( $path ) );
+			}
+		} else {
+			// Read meta directly: the entry array may predate the Create Task feed.
+			$task_id = (string) gform_get_meta( $entry['id'], 'gr_clickup_task_id' );
+		}
+
+		/**
+		 * Filter the ClickUp task an Update Task feed changes.
+		 *
+		 * Useful when the task was created from a different entry, e.g. a parent
+		 * application whose ID is stored on this entry.
+		 *
+		 * @since 1.0.0-beta-5
+		 * @param string $task_id Task ID (may be empty).
+		 * @param array  $feed    Feed.
+		 * @param array  $entry   Entry.
+		 * @param array  $form    Form.
+		 */
+		$task_id = (string) apply_filters( 'gr_clickup_update_task_id', $task_id, $feed, $entry, $form );
+
+		return preg_replace( '/[^a-zA-Z0-9_\-]/', '', $task_id );
+	}
+
+	/**
+	 * Update an existing ClickUp task: status and/or custom fields.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param array $feed  Feed.
+	 * @param array $entry Entry.
+	 * @param array $form  Form.
+	 * @return array|WP_Error
+	 */
+	private function process_task_update_feed( $feed, $entry, $form ) {
+		$task_id = $this->get_update_task_id( $feed, $entry, $form );
+		if ( '' === $task_id ) {
+			$msg = esc_html__( 'No ClickUp task was found to update. A Create Task feed has to run for this entry first, or the feed needs a task ID.', 'gr-clickup' );
+			$this->log_error( __METHOD__ . '(): ' . $msg );
+			$this->add_feed_error( $msg, $feed, $entry, $form );
+			return new WP_Error( 'gr_clickup_config', $msg );
+		}
+
+		$status  = isset( $feed['meta']['task_status'] ) ? sanitize_text_field( $feed['meta']['task_status'] ) : '';
+		$list_id = isset( $feed['meta']['list_id'] ) ? $feed['meta']['list_id'] : '';
+		$custom  = $this->prepare_feed_custom_fields( $feed, $entry, $form, $list_id );
+		$changes = array();
+
+		if ( '' === $status && empty( $custom['values'] ) && empty( $custom['errors'] ) ) {
+			$msg = esc_html__( 'This Update Task feed has no status or custom field values to send.', 'gr-clickup' );
+			$this->log_debug( __METHOD__ . '(): ' . $msg );
+			$this->add_note( $entry['id'], $msg );
+			return $entry;
+		}
+
+		if ( '' !== $status ) {
+			$response = $this->api->update_task( $task_id, array( 'status' => $status ) );
+			if ( is_wp_error( $response ) ) {
+				$msg = sprintf(
+					/* translators: 1: task ID, 2: API error message */
+					esc_html__( 'Failed to update ClickUp task %1$s: %2$s', 'gr-clickup' ),
+					$task_id,
+					$response->get_error_message()
+				);
+				$this->log_error( __METHOD__ . '(): ' . $msg );
+				$this->add_feed_error( $msg, $feed, $entry, $form );
+				return new WP_Error( 'gr_clickup_api', $msg );
+			}
+			$changes[] = sprintf(
+				/* translators: %s: status name */
+				esc_html__( 'status set to "%s"', 'gr-clickup' ),
+				$status
+			);
+		}
+
+		$field_errors = array_merge( $custom['errors'], $this->set_task_custom_fields( $task_id, $custom['values'] ) );
+		$fields_set   = count( $custom['values'] ) - ( count( $field_errors ) - count( $custom['errors'] ) );
+		if ( $fields_set > 0 ) {
+			$changes[] = sprintf(
+				/* translators: %d: number of custom fields */
+				esc_html( _n( '%d custom field set', '%d custom fields set', $fields_set, 'gr-clickup' ) ),
+				$fields_set
+			);
+		}
+
+		if ( ! empty( $field_errors ) ) {
+			$this->add_custom_field_errors_note( $field_errors, $feed, $entry, $form );
+		}
+
+		if ( empty( $changes ) ) {
+			$msg = sprintf(
+				/* translators: %s: task ID */
+				esc_html__( 'ClickUp task %s was not changed.', 'gr-clickup' ),
+				$task_id
+			);
+			$this->add_feed_error( $msg, $feed, $entry, $form );
+			return new WP_Error( 'gr_clickup_api', $msg );
+		}
+
+		GFAPI::add_note(
+			$entry['id'],
+			0,
+			sprintf( 'ClickUp (%s ID: %d)', $feed['meta']['feed_name'], $feed['id'] ),
+			sprintf(
+				/* translators: 1: task ID, 2: list of changes */
+				esc_html__( 'ClickUp task %1$s updated: %2$s.', 'gr-clickup' ),
+				$task_id,
+				implode( ', ', $changes )
+			),
+			'success'
+		);
+
+		return $entry;
+	}
+
+	/**
+	 * Register the task ID and URL as entry meta (entry list columns, conditional logic, exports).
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param array $entry_meta Entry meta.
+	 * @param int   $form_id    Form ID.
+	 * @return array
+	 */
+	public function get_entry_meta( $entry_meta, $form_id ) {
+		if ( ! $this->has_feed( $form_id ) ) {
+			return $entry_meta;
+		}
+
+		$entry_meta['gr_clickup_task_id'] = array(
+			'label'             => esc_html__( 'ClickUp Task ID', 'gr-clickup' ),
+			'is_numeric'        => false,
+			'is_default_column' => false,
+			'filter'            => array(
+				'operators' => array( 'is', 'isnot', 'contains' ),
+			),
+		);
+
+		$entry_meta['gr_clickup_task_url'] = array(
+			'label'             => esc_html__( 'ClickUp Task URL', 'gr-clickup' ),
+			'is_numeric'        => false,
+			'is_default_column' => false,
+		);
+
+		return $entry_meta;
+	}
+
+	/**
+	 * Add the ClickUp task merge tags to the merge tag picker.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param array      $merge_tags Custom merge tags.
+	 * @param int        $form_id    Form ID.
+	 * @param array      $fields     Form fields.
+	 * @param string|int $element_id Element the picker belongs to.
+	 * @return array
+	 */
+	public function add_custom_merge_tags( $merge_tags, $form_id, $fields = array(), $element_id = '' ) {
+		unset( $fields, $element_id );
+		if ( ! $this->has_feed( $form_id ) ) {
+			return $merge_tags;
+		}
+
+		$merge_tags[] = array(
+			'label' => esc_html__( 'ClickUp Task ID', 'gr-clickup' ),
+			'tag'   => '{clickup_task_id}',
+		);
+		$merge_tags[] = array(
+			'label' => esc_html__( 'ClickUp Task URL', 'gr-clickup' ),
+			'tag'   => '{clickup_task_url}',
+		);
+
+		return $merge_tags;
+	}
+
+	/**
+	 * Replace {clickup_task_id} and {clickup_task_url}.
+	 *
+	 * @since 1.0.0-beta-5
+	 * @param string      $text       Text.
+	 * @param array|false $form       Form.
+	 * @param array|false $entry      Entry.
+	 * @param bool        $url_encode Whether to URL-encode the replacement.
+	 * @param bool        $esc_html   Whether to escape the replacement.
+	 * @return string
+	 */
+	public function replace_task_merge_tags( $text, $form = false, $entry = false, $url_encode = false, $esc_html = false ) {
+		unset( $form );
+		if ( ! is_string( $text ) || false === strpos( $text, '{clickup_task_' ) ) {
+			return $text;
+		}
+
+		$entry_id = is_array( $entry ) && ! empty( $entry['id'] ) ? $entry['id'] : 0;
+
+		foreach ( array( 'id', 'url' ) as $key ) {
+			$tag = '{clickup_task_' . $key . '}';
+			if ( false === strpos( $text, $tag ) ) {
+				continue;
+			}
+			$value = $entry_id ? (string) gform_get_meta( $entry_id, 'gr_clickup_task_' . $key ) : '';
+			if ( $url_encode ) {
+				$value = rawurlencode( $value );
+			}
+			if ( $esc_html ) {
+				$value = esc_html( $value );
+			}
+			$text = str_replace( $tag, $value, $text );
+		}
+
+		return $text;
+	}
+
+	/**
 	 * @return array
 	 */
 	public function feed_list_columns() {
@@ -1534,6 +2134,9 @@ class GRClickUp extends GFFeedAddOn {
 		}
 		if ( 'task' === $type ) {
 			return esc_html__( 'Task', 'gr-clickup' );
+		}
+		if ( 'task_update' === $type ) {
+			return esc_html__( 'Update Task', 'gr-clickup' );
 		}
 		return '';
 	}
