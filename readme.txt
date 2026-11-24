@@ -5,7 +5,7 @@ Tags: gravity forms, clickup, integration, tasks, documents
 Requires at least: 5.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-5
+Stable tag: 1.0.0-beta-6
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -42,7 +42,7 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 1. Upload the plugin folder to the `/wp-content/plugins/` directory (any folder name is fine; the add-on registers as `gr-clickup`)
 2. Activate the plugin through the 'Plugins' menu in WordPress
 3. Go to Forms > Settings > ClickUp
-4. In ClickUp (Settings → Apps), create an OAuth app and set the redirect URL to the exact URL shown on the settings screen
+4. In ClickUp (Settings → Apps), create an OAuth app and set the redirect URL to the one shown on the settings screen (ClickUp only keeps the domain)
 5. Enter the OAuth Client ID and Client Secret, save settings, then click "Connect to ClickUp" and approve access
 
 = Personal API token (developers only) =
@@ -88,6 +88,21 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 3. Field Mapping Options
 
 == Changelog ==
+
+= 1.0.0-beta-6 =
+* Fixed the Connect to ClickUp and Disconnect buttons, which did nothing when clicked.
+* Fixed the Connect button not appearing after saving the Client ID and Secret until the page was reloaded.
+* Fixed the return URL sent to ClickUp so the add-on's settings tab is kept after authorizing.
+* Fixed the one-time migration of feeds from the old gf-clickup slug.
+* Fixed links from merge tags such as {entry_url} arriving in ClickUp with &#038; in them.
+* Updated custom field error notes to name the field.
+* Added an Attachments section to task feeds: send file uploads and the entry's Gravity Flow PDF to the ClickUp task.
+* Added "The task created from a related entry" as an Update Task target, for child forms that store a parent entry ID.
+* Added an Existing Tasks option to Create Task feeds: match on a custom field (e.g. Email) and add repeat submissions to the same task as a comment.
+* Updated the Client Secret and API Token fields to be masked.
+* Updated the OAuth Redirect URL field to the standard read-only field with a Copy button.
+* Removed the setup instructions from the settings screen (see the readme).
+* Removed the License & updates section and the license/update client.
 
 = 1.0.0-beta-5 =
 * Added custom field mapping on task feeds (text, email, phone, URL, number, currency, checkbox, dropdown, labels, date, rating, manual progress). Dropdown and label options are matched by name.

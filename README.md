@@ -44,14 +44,23 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 
 ## Configuration
 
-1. Go to **Forms → Settings → ClickUp**
-2. In ClickUp, open **Settings → Apps** and create an OAuth app
-3. Set the app’s redirect URL to the **exact** URL shown on the add-on settings screen (HTTPS recommended)
-4. Paste the **Client ID** and **Client Secret** into the add-on, **Save Settings**, then click **Connect to ClickUp** and approve access
+### Connecting to ClickUp
+
+1. In WordPress, go to **Forms → Settings → ClickUp** and copy the **OAuth Redirect URL**
+2. Log in to ClickUp and click your avatar in the upper-right corner
+3. Select **Settings**, then **ClickUp API** in the sidebar (shown as **Apps** in some workspaces)
+4. Click **Create an App** and give the app a name
+5. Paste the redirect URL and click **Create App**. ClickUp only keeps the domain, so the site address is all it needs
+6. Copy the **Client ID** and **Client Secret** into the add-on settings and click **Save Settings**
+7. Click **Connect to ClickUp**, select your Workspace, and click **Connect Workspace**
+
+The settings screen then shows "Connected to ClickUp". Use **Disconnect from ClickUp** to remove the connection.
+
+More detail: [ClickUp API authentication](https://developer.clickup.com/docs/authentication)
 
 ### Personal API token (developers)
 
-The settings UI is **OAuth-only** by default. To show the legacy personal token field (`pk_…`), add:
+The settings screen uses OAuth by default. To use a personal token (`pk_…`) instead, add:
 
 ```php
 add_filter( 'gr_clickup_allow_api_token_auth', '__return_true' );
@@ -59,10 +68,12 @@ add_filter( 'gr_clickup_allow_api_token_auth', '__return_true' );
 
 to a small must-use plugin or a site-specific code snippet. Saving a valid personal token removes the stored OAuth access token; completing the OAuth flow removes the stored personal token.
 
-### Getting a personal API token (optional)
+To get a token:
 
-1. ClickUp → **Settings → Apps**
-2. Under **API Token**, generate or copy your token
+1. Log in to ClickUp and click your avatar in the upper-right corner
+2. Select **Settings**, then **ClickUp API** in the sidebar
+3. Under **API Token**, click **Generate** (or **Regenerate**), then **Copy**
+4. Paste it into the **API Token** field in the add-on settings and click **Save Settings**
 
 ## Usage
 
@@ -110,6 +121,31 @@ When a task is created, its ID and URL are saved to the entry and are available 
 
 Use feed conditional logic to control when an update feed runs, or run it from a workflow step (below).
 
+### One task per person
+
+By default every submission creates a new task. To keep one task per person (or per record), open the feed's **Existing Tasks** section and choose the custom field that identifies them, such as Email. That field must also be mapped under Custom Fields.
+
+When a task in the list already has the same value:
+
+- the submission is added to that task as a comment ("New submission: form name" followed by the feed's content)
+- custom fields that are empty on the task are filled in; values already there are not overwritten
+- label fields gain the new options, so a labels field can record every form a person has submitted
+- the task can optionally be moved to a status you choose
+
+Matching ignores letter case, and compares phone numbers by their digits. If more than one task matches, the oldest is used.
+
+### Attachments
+
+Task feeds (create and update) can send files to the task. In the feed's **Attachments** section, tick any file upload field on the form. With the Gravity Flow PDF extension active you can also tick the PDF generated for the entry; run the feed from a workflow step placed after the PDF step so the file exists.
+
+Use **File Name** to name the files in ClickUp (merge tags supported, no extension needed); leave it empty to keep the original names.
+
+A file is only sent once per task, even if the feed runs again. Use the `gr_clickup_task_attachments` filter to add other files.
+
+### Updating a task from a different form
+
+When the task was created from another form's entry (for example a parent application, with a reference or upload form that stores the parent's entry ID), set **Task to Update** to "The task created from a related entry" and enter the merge tag for the field holding that entry ID.
+
 ### Gravity Flow
 
 With Gravity Flow active, a **ClickUp** step type is available in the workflow editor. Select one or more ClickUp feeds on the step; those feeds are held at submission and run when the workflow reaches the step. A typical setup creates the task at the start of the workflow, then uses Update Task feeds on later steps to move it through statuses as approvals happen.
@@ -134,6 +170,22 @@ With Gravity Flow active, a **ClickUp** step type is available in the workflow e
 For support, please create an issue in the GitHub repository or contact us through our support channels.
 
 ## Changelog
+
+### 1.0.0-beta-6
+
+- Fixed the Connect to ClickUp and Disconnect buttons, which did nothing when clicked
+- Fixed the Connect button not appearing after saving the Client ID and Secret until the page was reloaded
+- Fixed the return URL sent to ClickUp so the add-on's settings tab is kept after authorizing
+- Fixed the one-time migration of feeds from the old `gf-clickup` slug
+- Fixed links from merge tags such as `{entry_url}` arriving in ClickUp with `&#038;` in them
+- Updated custom field error notes to name the field
+- Added an Attachments section to task feeds: send file uploads and the entry's Gravity Flow PDF to the ClickUp task
+- Added "The task created from a related entry" as an Update Task target, for child forms that store a parent entry ID
+- Added an Existing Tasks option to Create Task feeds: match on a custom field (e.g. Email) and add repeat submissions to the same task as a comment, filling empty fields and merging labels
+- Updated the Client Secret and API Token fields to be masked
+- Updated the OAuth Redirect URL to the standard Gravity Forms read-only field with a Copy button; it now shows the site address, which is what ClickUp stores
+- Removed the setup instructions from the settings screen (now in this README)
+- Removed the License & updates section and the license/update client
 
 ### 1.0.0-beta-5
 

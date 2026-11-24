@@ -3,7 +3,7 @@
  * Plugin Name: ClickUp For Gravity Forms
  * Plugin URI: https://www.gravityranger.com/plugins
  * Description: Integrates Gravity Forms with ClickUp, allowing you to create tasks, documents, and manage projects directly from your form submissions.
- * Version: 1.0.0-beta-5
+ * Version: 1.0.0-beta-6
  * Author: Chris Eggleston
  * Author URI: https://gravityranger.com
  * License: GPL-2.0+
@@ -31,18 +31,12 @@
 defined( 'ABSPATH' ) || die( 'Access denied.' );
 
 define( 'GR_CLICKUP_MAIN_FILE', __FILE__ );
-define( 'GR_CLICKUP_VERSION', '1.0.0-beta-5' );
+define( 'GR_CLICKUP_VERSION', '1.0.0-beta-6' );
 define( 'GR_CLICKUP_MIN_GF_VERSION', '2.5' );
 define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
 define( 'GR_CLICKUP_SLUG', 'gr-clickup' );
 
-if ( ! defined( 'GR_CLICKUP_LICENSE_API_BASE' ) ) {
-	define( 'GR_CLICKUP_LICENSE_API_BASE', '' );
-}
-if ( ! defined( 'GR_CLICKUP_PRODUCT_SLUG' ) ) {
-	define( 'GR_CLICKUP_PRODUCT_SLUG', 'gr-clickup' );
-}
 
 /**
  * On activation, drop cached ClickUp data so the next load is fresh.
@@ -80,7 +74,7 @@ add_action( 'gform_loaded', 'gr_clickup_load', 5 );
 /**
  * Registers the ClickUp workflow step when Gravity Flow is active.
  *
- * @since 1.0.0-beta-5
+ * @since 1.0.0-beta-6
  * @return void
  */
 function gr_clickup_load_flow_step() {
