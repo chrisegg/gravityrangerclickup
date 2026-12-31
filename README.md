@@ -171,7 +171,9 @@ For support, email [help@wpmantis.com](mailto:help@wpmantis.com).
 
 ## Updating
 
-Upload the new zip under **Plugins > Add New > Upload Plugin** and choose **Replace current with uploaded**. Do not delete the old version first: deleting the plugin removes its feeds and ClickUp connection.
+From 1.0.0 on, new versions show up on the **Plugins** and **Dashboard > Updates** screens like any other plugin.
+
+To update from a beta, upload the new zip under **Plugins > Add New > Upload Plugin** and choose **Replace current with uploaded**. Do not delete the old version first: deleting the plugin removes its feeds and ClickUp connection.
 
 If the Gravity Ranger Labs build is installed, deactivate it before activating this one. Its feeds and settings move over the first time this version loads. Remove the Labs build by deleting its `gravityrangerclickup` folder over SFTP, **not** with **Plugins > Delete**: its uninstaller also deletes this plugin's feeds and ClickUp connection.
 
@@ -185,6 +187,7 @@ If the Gravity Ranger Labs build is installed, deactivate it before activating t
 - Fixed text in angle brackets, such as an email address, being removed on the way to ClickUp.
 - Fixed a doc whose content could not be added being recorded only in the log; it is now a feed error on the entry.
 - Added an entry note when a due date cannot be read; the task is still created.
+- Added update notices and one-click updates in WordPress, delivered from GitHub releases.
 - Added a one-time move of feeds and settings from the Gravity Ranger Labs build (1.0.0-beta.5).
 - Added full cleanup when the plugin is deleted, including its feeds and the stored ClickUp connection.
 - Updated the feed list to cache ClickUp list names for a day.
@@ -258,7 +261,8 @@ This plugin:
 - Stores OAuth access tokens and optional personal API tokens in WordPress options (OAuth Client Secret lives in add-on settings)
 - Does not store any personal data beyond what is necessary for the integration
 - Uses WordPress's built-in security measures for data protection
-- Only communicates with the ClickUp API when processing forms or loading admin options
+- Communicates with the ClickUp API when processing forms or loading admin options
+- Checks GitHub for new versions; no form or site data is sent
 
 ## Contributing
 
