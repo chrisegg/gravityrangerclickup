@@ -12,7 +12,7 @@
  * License: GPL-3.0-or-later
  * License URI: https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain: gr-clickup
- * Update URI: https://github.com/chrisegg/clickup-for-gravity-forms
+ * Update URI: https://github.com/chrisegg/gravityrangerclickup
  *
  * ------------------------------------------------------------------------
  * Copyright 2025-2026 WP Mantis
@@ -39,7 +39,7 @@ define( 'GR_CLICKUP_MIN_GF_VERSION', '2.9.24' );
 define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
 define( 'GR_CLICKUP_SLUG', 'gr-clickup' );
-define( 'GR_CLICKUP_GITHUB_REPO', 'chrisegg/clickup-for-gravity-forms' );
+define( 'GR_CLICKUP_GITHUB_REPO', 'chrisegg/gravityrangerclickup' );
 define( 'GR_CLICKUP_RELEASE_SLUG', 'gravityforms-clickup' );
 
 // Loaded on its own so updates are still offered when Gravity Forms is inactive.
