@@ -1,18 +1,21 @@
 <?php
 /**
- * Plugin Name: ClickUp For Gravity Forms
- * Plugin URI: https://www.gravityranger.com/plugins
- * Description: Integrates Gravity Forms with ClickUp, allowing you to create tasks, documents, and manage projects directly from your form submissions.
- * Version: 1.0.0-beta-6
- * Author: Chris Eggleston
- * Author URI: https://gravityranger.com
- * License: GPL-2.0+
+ * Plugin Name: ClickUp for Gravity Forms
+ * Plugin URI: https://wpmantis.com/plugins/clickup-for-gravity-forms/
+ * Description: Create and update ClickUp tasks and docs from Gravity Forms submissions, with custom fields, attachments and a Gravity Flow step.
+ * Version: 1.0.0
+ * Requires at least: 6.5
+ * Requires PHP: 7.4
+ * Requires Plugins: gravityforms
+ * Author: WP Mantis
+ * Author URI: https://wpmantis.com
+ * License: GPL-3.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-3.0.html
  * Text Domain: gr-clickup
- * Domain Path: /languages
- * Update URI: https://www.gravityranger.com/plugins/clickup-gravity-forms/
+ * Update URI: https://wpmantis.com/plugins/clickup-for-gravity-forms/
  *
  * ------------------------------------------------------------------------
- * Copyright 2025 Chris Eggleston
+ * Copyright 2025-2026 WP Mantis
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -31,8 +34,8 @@
 defined( 'ABSPATH' ) || die( 'Access denied.' );
 
 define( 'GR_CLICKUP_MAIN_FILE', __FILE__ );
-define( 'GR_CLICKUP_VERSION', '1.0.0-beta-6' );
-define( 'GR_CLICKUP_MIN_GF_VERSION', '2.5' );
+define( 'GR_CLICKUP_VERSION', '1.0.0' );
+define( 'GR_CLICKUP_MIN_GF_VERSION', '2.9.24' );
 define( 'GR_CLICKUP_PATH', plugin_dir_path( __FILE__ ) );
 define( 'GR_CLICKUP_URL', plugin_dir_url( __FILE__ ) );
 define( 'GR_CLICKUP_SLUG', 'gr-clickup' );

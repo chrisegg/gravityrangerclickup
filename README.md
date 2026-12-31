@@ -1,4 +1,4 @@
-# Gravity Forms ClickUp Integration
+# ClickUp for Gravity Forms
 
 A WordPress plugin that integrates Gravity Forms with ClickUp, allowing you to create ClickUp tasks and documents directly from your form submissions.
 
@@ -30,8 +30,8 @@ This plugin adds a new feed type to Gravity Forms that allows you to create Clic
 
 ## Requirements
 
-- WordPress 5.0 or higher
-- Gravity Forms 2.5 or higher
+- WordPress 6.5 or higher
+- Gravity Forms 2.9.24 or higher
 - PHP 7.4 or higher
 - A ClickUp OAuth app (workspace owner/admin) or, if you enable the developer filter, a personal API token
 
@@ -167,9 +167,28 @@ With Gravity Flow active, a **ClickUp** step type is available in the workflow e
 
 ## Support
 
-For support, please create an issue in the GitHub repository or contact us through our support channels.
+For support, email [help@wpmantis.com](mailto:help@wpmantis.com).
+
+## Updating
+
+Upload the new zip under **Plugins > Add New > Upload Plugin** and choose **Replace current with uploaded**. Do not delete the old version first: deleting the plugin removes its feeds and ClickUp connection.
+
+If the Gravity Ranger Labs build is installed, deactivate it before activating this one. Its feeds and settings move over the first time this version loads. Remove the Labs build by deleting its `gravityrangerclickup` folder over SFTP, **not** with **Plugins > Delete**: its uninstaller also deletes this plugin's feeds and ClickUp connection.
 
 ## Changelog
+
+### 1.0.0
+
+- Released as a WP Mantis plugin, ClickUp for Gravity Forms.
+- Fixed due dates arriving a day early: dates are read in the site's timezone.
+- Fixed the entry note linking to a doc URL that ClickUp reports as unavailable.
+- Fixed text in angle brackets, such as an email address, being removed on the way to ClickUp.
+- Fixed a doc whose content could not be added being recorded only in the log; it is now a feed error on the entry.
+- Added an entry note when a due date cannot be read; the task is still created.
+- Added a one-time move of feeds and settings from the Gravity Ranger Labs build (1.0.0-beta.5).
+- Added full cleanup when the plugin is deleted, including its feeds and the stored ClickUp connection.
+- Updated the feed list to cache ClickUp list names for a day.
+- Updated the minimum versions to Gravity Forms 2.9.24, WordPress 6.5 and PHP 7.4.
 
 ### 1.0.0-beta-6
 
@@ -227,11 +246,11 @@ For support, please create an issue in the GitHub repository or contact us throu
 
 ## License
 
-This plugin is licensed under the GPL v2 or later.
+This plugin is licensed under the GPL v3 or later.
 
 ## Credits
 
-Developed by Chris Eggleston - Gravity Ranger
+Built by [WP Mantis](https://wpmantis.com). Not an official ClickUp or Gravity Forms product.
 
 ## Privacy
 

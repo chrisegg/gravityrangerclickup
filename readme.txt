@@ -1,13 +1,12 @@
-=== ClickUp Add-On - Gravity Forms ===
-Contributors: Chris Eggleston
-Donate link: https://gravityranger.com/donate
+=== ClickUp for Gravity Forms ===
+Contributors: WP Mantis
 Tags: gravity forms, clickup, integration, tasks, documents
-Requires at least: 5.0
+Requires at least: 6.5
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.0.0-beta-6
-License: GPLv2 or later
-License URI: http://www.gnu.org/licenses/gpl-2.0.html
+Stable tag: 1.0.0
+License: GPLv3 or later
+License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
 Integrates Gravity Forms with ClickUp, allowing you to create tasks, documents, and manage projects directly from your form submissions.
 
@@ -89,6 +88,18 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 
 == Changelog ==
 
+= 1.0.0 =
+* Released as a WP Mantis plugin, ClickUp for Gravity Forms.
+* Fixed due dates arriving a day early: dates are read in the site's timezone.
+* Fixed the entry note linking to a doc URL that ClickUp reports as unavailable.
+* Fixed text in angle brackets, such as an email address, being removed on the way to ClickUp.
+* Fixed a doc whose content could not be added being recorded only in the log; it is now a feed error on the entry.
+* Added an entry note when a due date cannot be read; the task is still created.
+* Added a one-time move of feeds and settings from the Gravity Ranger Labs build (1.0.0-beta.5).
+* Added full cleanup when the plugin is deleted, including its feeds and the stored ClickUp connection.
+* Updated the feed list to cache ClickUp list names for a day.
+* Updated the minimum versions to Gravity Forms 2.9.24, WordPress 6.5 and PHP 7.4.
+
 = 1.0.0-beta-6 =
 * Fixed the Connect to ClickUp and Disconnect buttons, which did nothing when clicked.
 * Fixed the Connect button not appearing after saving the Client ID and Secret until the page was reloaded.
@@ -137,6 +148,9 @@ Yes, you can set up conditional logic to determine when a task or document shoul
 * Conditional logic support
 
 == Upgrade Notice ==
+
+= 1.0.0 =
+Replace the old version, do not delete it first: deleting the plugin removes its feeds and ClickUp connection.
 
 = 1.0.0-beta-3 =
 Connect via OAuth from Forms → Settings → ClickUp. Existing personal tokens continue to work until you connect with OAuth (which replaces them) or you clear the token.

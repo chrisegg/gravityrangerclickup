@@ -626,8 +626,9 @@ class GR_ClickUp_API {
 		$list_id = sanitize_text_field( $list_id );
 
 		$sanitized_data = array(
-			'name'        => isset( $task_data['name'] ) ? sanitize_text_field( $task_data['name'] ) : '',
-			'description' => isset( $task_data['description'] ) ? sanitize_textarea_field( $task_data['description'] ) : '',
+			// Plain text for the API, already cleaned by the add-on; HTML sanitizing would strip text such as <name@example.com>.
+			'name'        => isset( $task_data['name'] ) ? (string) $task_data['name'] : '',
+			'description' => isset( $task_data['description'] ) ? (string) $task_data['description'] : '',
 			'status'      => isset( $task_data['status'] ) ? sanitize_text_field( $task_data['status'] ) : '',
 			'assignees'   => isset( $task_data['assignees'] ) && is_array( $task_data['assignees'] )
 				? array_map( 'sanitize_text_field', $task_data['assignees'] )
@@ -635,7 +636,8 @@ class GR_ClickUp_API {
 		);
 
 		if ( isset( $task_data['due_date'] ) && $task_data['due_date'] ) {
-			$sanitized_data['due_date'] = absint( $task_data['due_date'] );
+			$sanitized_data['due_date']      = absint( $task_data['due_date'] );
+			$sanitized_data['due_date_time'] = ! empty( $task_data['due_date_time'] );
 		}
 
 		// Custom field values are prepared (typed) by GR_ClickUp_Field_Values before they get here.
@@ -967,7 +969,7 @@ class GR_ClickUp_API {
 		$space_id     = sanitize_text_field( $space_id );
 
 		$sanitized_data = array(
-			'name'        => isset( $doc_data['name'] ) ? sanitize_text_field( $doc_data['name'] ) : '',
+			'name'        => isset( $doc_data['name'] ) ? (string) $doc_data['name'] : '',
 			'create_page' => false,
 			'parent'      => array(
 				'type' => 4,
@@ -1008,8 +1010,8 @@ class GR_ClickUp_API {
 		$doc_id       = sanitize_text_field( $doc_id );
 
 		$sanitized_data = array(
-			'name'    => isset( $page_data['name'] ) ? sanitize_text_field( $page_data['name'] ) : '',
-			'content' => isset( $page_data['content'] ) ? sanitize_textarea_field( $page_data['content'] ) : '',
+			'name'    => isset( $page_data['name'] ) ? (string) $page_data['name'] : '',
+			'content' => isset( $page_data['content'] ) ? (string) $page_data['content'] : '',
 		);
 
 		$this->log_debug( __METHOD__ . "(): Creating page in document {$doc_id}" );

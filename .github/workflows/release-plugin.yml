@@ -25,6 +25,8 @@ jobs:
             --exclude='.git' \
             --exclude='.github' \
             --exclude='build' \
+            --exclude='.gitignore' \
+            --exclude='README.md' \
             --exclude='deploy.php' \
             --exclude='deploy-config.php' \
             --exclude='deploy.log' \

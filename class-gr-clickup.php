@@ -2,9 +2,9 @@
 /**
  * ClickUp Add-On for Gravity Forms
  *
- * @package   GravityRanger-ClickUp
- * @copyright Copyright (c) 2025, Chris Eggleston
- * @license   GPL-2.0+
+ * @package   WPMantis\ClickUp
+ * @copyright Copyright (c) 2025-2026, WP Mantis
+ * @license   GPL-3.0-or-later
  * @since     1.0.0
  */
 
@@ -45,12 +45,12 @@ class GRClickUp extends GFFeedAddOn {
 	/**
 	 * @var string
 	 */
-	protected $_url = 'https://www.gravityranger.com';
+	protected $_url = 'https://wpmantis.com/plugins/clickup-for-gravity-forms/';
 
 	/**
 	 * @var string
 	 */
-	protected $_title = 'Gravity Forms ClickUp Add-On';
+	protected $_title = 'ClickUp for Gravity Forms';
 
 	/**
 	 * @var string
@@ -81,6 +81,14 @@ class GRClickUp extends GFFeedAddOn {
 	 * @var bool
 	 */
 	protected $_async_feed_processing = true;
+
+	/**
+	 * Not served by the Gravity Forms update server.
+	 *
+	 * @since 1.0.0
+	 * @var bool
+	 */
+	protected $_enable_rg_autoupgrade = false;
 
 	/**
 	 * @var GR_ClickUp_API|null
@@ -170,6 +178,55 @@ class GRClickUp extends GFFeedAddOn {
 
 		update_option( 'gr_clickup_slug_migration_done', time(), false );
 		$this->log_debug( __METHOD__ . '(): Migrated legacy gf-clickup data to gr-clickup.' );
+	}
+
+	/**
+	 * One-time move of data saved by the Gravity Ranger Labs build (1.0.0-beta.5), which used its own slug.
+	 *
+	 * Feeds, settings and role capabilities move to gr-clickup. The stored ClickUp
+	 * connection uses the same option in both builds, so it carries over by itself.
+	 *
+	 * @since 1.0.0
+	 * @return void
+	 */
+	private function maybe_migrate_labs_data() {
+		if ( get_option( 'gr_clickup_labs_migration_done' ) ) {
+			return;
+		}
+
+		global $wpdb;
+
+		$old_slug = 'gravityrangerclickup';
+
+		$old_settings = get_option( 'gravityformsaddon_' . $old_slug . '_settings' );
+		if ( ! empty( $old_settings ) && is_array( $old_settings ) && empty( get_option( 'gravityformsaddon_gr-clickup_settings' ) ) ) {
+			update_option( 'gravityformsaddon_gr-clickup_settings', $old_settings );
+		}
+
+		$table = $wpdb->prefix . 'gf_addon_feed';
+		if ( class_exists( 'GFFormsModel' ) && method_exists( 'GFFormsModel', 'get_addon_feed_table_name' ) ) {
+			$table = GFFormsModel::get_addon_feed_table_name();
+		}
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$moved = $wpdb->update( $table, array( 'addon_slug' => 'gr-clickup' ), array( 'addon_slug' => $old_slug ), array( '%s' ), array( '%s' ) );
+		if ( false === $moved ) {
+			// Leave the marker unset so the move is tried again on the next load.
+			$this->log_error( __METHOD__ . '(): Could not move feeds from the Labs build.' );
+			return;
+		}
+
+		$roles = wp_roles();
+		foreach ( $roles->role_objects as $role ) {
+			foreach ( array( '', '_uninstall' ) as $suffix ) {
+				if ( $role->has_cap( 'gravityforms_gravityrangerclickup' . $suffix ) ) {
+					$role->add_cap( 'gravityforms_gr_clickup' . $suffix );
+				}
+			}
+		}
+
+		update_option( 'gr_clickup_labs_migration_done', time(), false );
+		$this->log_debug( __METHOD__ . "(): Moved {$moved} feed(s) from the Labs build." );
 	}
 
 	/**
@@ -272,6 +329,7 @@ class GRClickUp extends GFFeedAddOn {
 	 */
 	public function init() {
 		$this->maybe_migrate_legacy_data();
+		$this->maybe_migrate_labs_data();
 		parent::init();
 
 		add_filter( 'gform_addon_navigation', array( $this, 'maybe_create_menu' ) );
@@ -873,6 +931,7 @@ class GRClickUp extends GFFeedAddOn {
 		delete_option( 'gr_clickup_api_token' );
 		delete_option( GR_ClickUp_API::get_oauth_access_token_option_name() );
 		delete_option( 'gr_clickup_slug_migration_done' );
+		delete_option( 'gr_clickup_labs_migration_done' );
 		delete_site_transient( 'gr_clickup_update_check' );
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
@@ -1224,8 +1283,7 @@ class GRClickUp extends GFFeedAddOn {
 		}
 
 		$content = GFCommon::replace_variables( $content, $form, $entry, false, false, false, 'text' );
-		// URL merge tags come back HTML-escaped (&#038;); ClickUp receives plain text.
-		$content = sanitize_textarea_field( html_entity_decode( $content, ENT_QUOTES, 'UTF-8' ) );
+		$content = $this->to_plain_text( $content );
 
 		if ( 'task' === $content_type ) {
 			return $this->process_task_feed( $feed, $entry, $form, $content );
@@ -1261,7 +1319,7 @@ class GRClickUp extends GFFeedAddOn {
 		if ( strpos( $task_name, '{' ) !== false ) {
 			$task_name = GFCommon::replace_variables( $task_name, $form, $entry, false, false, false, 'text' );
 		}
-		$task_name = sanitize_text_field( $task_name );
+		$task_name = $this->to_plain_text( $task_name, true );
 
 		$due_date = isset( $feed['meta']['due_date'] ) ? $feed['meta']['due_date'] : '';
 		if ( ! empty( $due_date ) ) {
@@ -1300,10 +1358,6 @@ class GRClickUp extends GFFeedAddOn {
 			'assignees'   => $assignees,
 		);
 
-		if ( ! empty( $due_date ) ) {
-			$task_data['due_date'] = strtotime( $due_date ) * 1000;
-		}
-
 		// Don't create a second task when this feed runs again for the same entry (e.g. a restarted workflow step).
 		$existing_task_id = gform_get_meta( $entry['id'], 'gr_clickup_task_id_' . $feed['id'] );
 		/**
@@ -1334,6 +1388,26 @@ class GRClickUp extends GFFeedAddOn {
 		$existing = $this->find_matching_task( $feed, $list_id, $custom );
 		if ( $existing ) {
 			return $this->merge_into_existing_task( $existing, $feed, $entry, $form, $custom, $content );
+		}
+
+		if ( ! empty( $due_date ) ) {
+			$timestamp = $this->due_date_to_timestamp( $due_date );
+			if ( false === $timestamp ) {
+				// A merge tag can produce text that isn't a date; create the task without one and say so on the entry.
+				$this->log_error( __METHOD__ . "(): Due date '{$due_date}' could not be read; creating the task without one." );
+				$this->add_note(
+					$entry['id'],
+					sprintf(
+						/* translators: %s: the due date value after merge tags were replaced */
+						esc_html__( 'ClickUp: the due date "%s" could not be read as a date, so the task was created without one.', 'gr-clickup' ),
+						esc_html( $due_date )
+					),
+					'warning'
+				);
+			} else {
+				$task_data['due_date']      = $timestamp * 1000;
+				$task_data['due_date_time'] = $this->due_date_has_time( $due_date );
+			}
 		}
 
 		if ( ! empty( $custom['values'] ) ) {
@@ -1430,7 +1504,7 @@ class GRClickUp extends GFFeedAddOn {
 		if ( strpos( $doc_name, '{' ) !== false ) {
 			$doc_name = GFCommon::replace_variables( $doc_name, $form, $entry, false, false, false, 'text' );
 		}
-		$doc_name = sanitize_text_field( $doc_name );
+		$doc_name = $this->to_plain_text( $doc_name, true );
 
 		$space_id = isset( $feed['meta']['space_id'] ) ? $feed['meta']['space_id'] : '';
 		if ( empty( $space_id ) ) {
@@ -1487,12 +1561,19 @@ class GRClickUp extends GFFeedAddOn {
 
 		$page_response = $this->api->create_document_page( $page_data, $workspace_id, $doc_id );
 		if ( is_wp_error( $page_response ) ) {
-			$this->log_error( __METHOD__ . '(): Failed to create page with content - ' . $page_response->get_error_message() );
+			$msg = sprintf(
+				/* translators: %s: API error message */
+				esc_html__( 'The ClickUp document was created, but its content could not be added: %s', 'gr-clickup' ),
+				$page_response->get_error_message()
+			);
+			$this->log_error( __METHOD__ . '(): ' . $msg );
+			$this->add_feed_error( $msg, $feed, $entry, $form );
 		} else {
 			$this->log_debug( __METHOD__ . '(): Page created successfully with content' );
 		}
 
-		$doc_url = sprintf( 'https://app.clickup.com/docs/%s', $doc_id );
+		// Docs open at /{workspace}/v/dc/{doc}; the /docs/{doc} form shows "This Doc is unavailable".
+		$doc_url = sprintf( 'https://app.clickup.com/%s/v/dc/%s', rawurlencode( (string) $workspace_id ), rawurlencode( (string) $doc_id ) );
 
 		GFAPI::add_note(
 			$entry['id'],
@@ -2543,6 +2624,71 @@ class GRClickUp extends GFFeedAddOn {
 	}
 
 	/**
+	 * Turns merge-tag output into the plain text ClickUp receives.
+	 *
+	 * Merge tags come back HTML-escaped (an entry URL has &#038;), and
+	 * sanitize_text_field() would strip anything in angle brackets, such as
+	 * an email written as <name@example.com>. The text is sent to an API as
+	 * data, not printed as HTML, so entities are decoded and only control
+	 * characters and invalid UTF-8 are removed.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $text        Text after merge tags were replaced.
+	 * @param bool   $single_line Collapse line breaks (for names).
+	 *
+	 * @return string
+	 */
+	private function to_plain_text( $text, $single_line = false ) {
+		$text = wp_check_invalid_utf8( (string) $text );
+		$text = html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$text = str_replace( array( "\r\n", "\r" ), "\n", $text );
+		$text = preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text );
+		if ( $single_line ) {
+			$text = preg_replace( '/\s+/u', ' ', $text );
+		}
+		return trim( (string) $text );
+	}
+
+	/**
+	 * Parses the feed's due date in the site's timezone.
+	 *
+	 * A date with no time is set to noon, so ClickUp shows the same calendar
+	 * day whatever timezone the workspace uses (midnight UTC lands on the
+	 * previous day in the Americas).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $value Due date text after merge tags were replaced.
+	 *
+	 * @return int|false Unix timestamp, or false when the text isn't a date.
+	 */
+	private function due_date_to_timestamp( $value ) {
+		try {
+			$date = new DateTime( $value, wp_timezone() );
+		} catch ( Exception $e ) {
+			return false;
+		}
+		if ( ! $this->due_date_has_time( $value ) ) {
+			$date->setTime( 12, 0, 0 );
+		}
+		return $date->getTimestamp();
+	}
+
+	/**
+	 * Whether a due date string includes a time of day.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param string $value Due date text.
+	 *
+	 * @return bool
+	 */
+	private function due_date_has_time( $value ) {
+		return (bool) preg_match( '/\d{1,2}:\d{2}/', $value ) || (bool) preg_match( '/\b(noon|midnight)\b/i', $value );
+	}
+
+	/**
 	 * @return array
 	 */
 	public function feed_list_columns() {
@@ -2580,11 +2726,20 @@ class GRClickUp extends GFFeedAddOn {
 		if ( empty( $list_id ) ) {
 			return '—';
 		}
-		$response = $this->api->request( "list/{$list_id}" );
-		if ( ! is_wp_error( $response ) && isset( $response['name'] ) ) {
-			return esc_html( $response['name'] );
+
+		// One request per feed row on every list load adds up; keep the name for a day.
+		$cache_key = 'gr_clickup_list_name_' . md5( (string) $list_id );
+		$name      = get_transient( $cache_key );
+		if ( false === $name ) {
+			$response = $this->api->request( "list/{$list_id}" );
+			if ( is_wp_error( $response ) || ! isset( $response['name'] ) ) {
+				return esc_html( $list_id );
+			}
+			$name = (string) $response['name'];
+			set_transient( $cache_key, $name, DAY_IN_SECONDS );
 		}
-		return esc_html( $list_id );
+
+		return esc_html( $name );
 	}
 
 	/**
